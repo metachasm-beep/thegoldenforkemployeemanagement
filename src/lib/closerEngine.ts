@@ -1,11 +1,25 @@
 import {
+  AuditLog,
   CloserDailyReportRecord,
   CloserDisposition,
   CloserLeadAssignmentRecord,
+  Employee,
   Lead,
 } from '@/types';
 import { getLeadNetAnnualRevenue, isLeadVerifiedDemo } from './compensation';
 import { getIsoWeekStartKey, toIstDateKey } from './hiringMetrics';
+
+export const PRIMARY_MANAGER_EMAIL = 'metachasm@gmail.com';
+
+export function isPrimaryManager(
+  role?: string | null,
+  email?: string | null
+): boolean {
+  return (
+    role === 'Manager' &&
+    String(email || '').trim().toLowerCase() === PRIMARY_MANAGER_EMAIL
+  );
+}
 
 export const CLOSER_CONSTANTS = {
   DAILY_LEAD_QUOTA: 10,
@@ -552,4 +566,329 @@ export function selectSmartFillLeads(eligibleLeads: Lead[], count: number): Lead
   });
 
   return scored.slice(0, count).map((s) => s.lead);
+}
+
+export type CloserDailyQuotaRow = {
+  closerId: string;
+  closerName: string;
+  closerEmail: string;
+  dispatchedToday: number;
+  quota: number;
+  remaining: number;
+  leadIdsToday: string[];
+  assignments: CloserLeadAssignmentRecord[];
+};
+
+export type CloserDailyQuotaSummary = {
+  batchDate: string;
+  quotaPerCloser: number;
+  closers: CloserDailyQuotaRow[];
+  totalDispatchedToday: number;
+  totalQuota: number;
+  totalRemaining: number;
+};
+
+/**
+ * Computes per-Closer and aggregate daily dispatch quota usage for a given IST batch date.
+ */
+export function computeCloserDailyQuotaSummary(
+  employees: Pick<Employee, 'id' | 'name' | 'email' | 'role'>[],
+  assignments: CloserLeadAssignmentRecord[],
+  batchDate: string = toIstDateKey(new Date())
+): CloserDailyQuotaSummary {
+  const closers = employees.filter((e) => e.role === 'Closer');
+  const todayActive = assignments.filter(
+    (a) => a.batchDate === batchDate && !a.isRecycled
+  );
+
+  const rows: CloserDailyQuotaRow[] = closers.map((c) => {
+    const mine = todayActive
+      .filter((a) => a.closerId === c.id)
+      .sort((a, b) => a.slotNumber - b.slotNumber);
+    const dispatchedToday = mine.length;
+    const remaining = Math.max(0, CLOSER_CONSTANTS.DAILY_LEAD_QUOTA - dispatchedToday);
+    return {
+      closerId: c.id,
+      closerName: c.name,
+      closerEmail: c.email,
+      dispatchedToday,
+      quota: CLOSER_CONSTANTS.DAILY_LEAD_QUOTA,
+      remaining,
+      leadIdsToday: mine.map((a) => a.leadId),
+      assignments: mine,
+    };
+  });
+
+  const totalDispatchedToday = rows.reduce((sum, r) => sum + r.dispatchedToday, 0);
+  const totalQuota = rows.length * CLOSER_CONSTANTS.DAILY_LEAD_QUOTA;
+  const totalRemaining = Math.max(0, totalQuota - totalDispatchedToday);
+
+  return {
+    batchDate,
+    quotaPerCloser: CLOSER_CONSTANTS.DAILY_LEAD_QUOTA,
+    closers: rows,
+    totalDispatchedToday,
+    totalQuota,
+    totalRemaining,
+  };
+}
+
+export type CooCloserDailyAuditRow = {
+  date: string;
+  cooDispatched: number;
+  managerDispatched: number;
+  totalDispatched: number;
+  quotaTarget: number;
+  worked: number;
+  unworked: number;
+  closedWon: number;
+  eodSubmitted: number;
+  eodOnTime: number;
+  cooReviewed: number;
+  avgReviewLagHours: number | null;
+  flags: string[];
+};
+
+export type CooCloserCoachingPair = {
+  reportId: string;
+  reportDate: string;
+  closerId: string;
+  closerName: string;
+  submittedAt: string;
+  isOnTime: boolean;
+  workedCount: number;
+  assignedCount: number;
+  unworkedCount: number;
+  supportNeededFromCoo: string;
+  winsSummary: string;
+  topObjections: string;
+  cooReviewed: boolean;
+  reviewerName: string | null;
+  reviewerRole: string | null;
+  cooReviewedAt: string | null;
+  cooRating: string | null;
+  cooFeedback: string | null;
+  reviewLagHours: number | null;
+};
+
+export type CooCloserOversightSummary = {
+  todayIST: string;
+  todayQuotaDispatched: number;
+  todayQuotaTarget: number;
+  todayQuotaRemaining: number;
+  todayCooDispatched: number;
+  todayManagerDispatched: number;
+  todayCloserWorked: number;
+  todayCloserUnworked: number;
+  totalDispatchedByCoo: number;
+  totalDispatchedByManager: number;
+  totalActiveAssignments: number;
+  overallTouchRatePct: number;
+  avgFirstTouchMins: number | null;
+  totalEodReports: number;
+  eodOnTimeCount: number;
+  cooReviewedCount: number;
+  pendingCooReviewCount: number;
+  avgCooReviewLagHours: number | null;
+  ratingsBreakdown: {
+    EXCEEDS: number;
+    MEETS: number;
+    NEEDS_COACHING: number;
+  };
+  jointClosedWonCount: number;
+  jointNetRevenueInr: number;
+  dailyLedger: CooCloserDailyAuditRow[];
+  coachingLoop: CooCloserCoachingPair[];
+};
+
+/**
+ * Pure analytics aggregator for Primary Manager (metachasm@gmail.com) monitoring
+ * the COO ↔ Closer relationship, daily quota adherence, coaching responsiveness, and joint pipeline outcomes.
+ */
+export function computeCooCloserOversightSummary(params: {
+  employees: Pick<Employee, 'id' | 'name' | 'email' | 'role'>[];
+  leads: Lead[];
+  assignments: CloserLeadAssignmentRecord[];
+  dailyReports: CloserDailyReportRecord[];
+  auditLogs?: AuditLog[];
+  now?: Date;
+}): CooCloserOversightSummary {
+  const { employees, leads, assignments, dailyReports } = params;
+  const now = params.now || new Date();
+  const todayIST = toIstDateKey(now);
+
+  const empMap = new Map(employees.map((e) => [e.id, e]));
+  const leadsMap = new Map(leads.map((l) => [l.leadId, l]));
+  const closers = employees.filter((e) => e.role === 'Closer');
+  const closerIds = new Set(closers.map((c) => c.id));
+  const cooIds = new Set(employees.filter((e) => e.role === 'COO').map((e) => e.id));
+
+  const activeAssignments = assignments.filter((a) => !a.isRecycled);
+  const todayAssignments = activeAssignments.filter((a) => a.batchDate === todayIST);
+
+  const todayCooDispatched = todayAssignments.filter((a) => cooIds.has(a.assignedById)).length;
+  const todayManagerDispatched = todayAssignments.length - todayCooDispatched;
+  const todayQuotaTarget = closers.length * CLOSER_CONSTANTS.DAILY_LEAD_QUOTA;
+  const todayQuotaDispatched = todayAssignments.length;
+  const todayQuotaRemaining = Math.max(0, todayQuotaTarget - todayQuotaDispatched);
+
+  const todayBatchMetrics = computeCloserBatchMetrics(todayAssignments, leadsMap);
+  const overallMetrics = computeCloserBatchMetrics(activeAssignments, leadsMap);
+
+  const totalDispatchedByCoo = activeAssignments.filter((a) => cooIds.has(a.assignedById)).length;
+  const totalDispatchedByManager = activeAssignments.length - totalDispatchedByCoo;
+
+  const overallTouchRatePct =
+    overallMetrics.assignedCount > 0
+      ? Math.round((overallMetrics.workedCount / overallMetrics.assignedCount) * 100)
+      : 0;
+
+  // Joint closed won deals attributed to Closers
+  const closerConvertedLeads = leads.filter(
+    (l) => l.status === 'Converted' && l.closerId && closerIds.has(l.closerId)
+  );
+  const jointClosedWonCount = Math.max(overallMetrics.closedWonCount, closerConvertedLeads.length);
+  const jointNetRevenueInr = Math.max(
+    overallMetrics.netRevenueClosed,
+    closerConvertedLeads.reduce((sum, l) => sum + getLeadNetAnnualRevenue(l), 0)
+  );
+
+  // EOD review turnaround & ratings breakdown
+  const reviewLags: number[] = [];
+  const ratingsBreakdown = { EXCEEDS: 0, MEETS: 0, NEEDS_COACHING: 0 };
+  let cooReviewedCount = 0;
+  let eodOnTimeCount = 0;
+
+  const coachingLoop: CooCloserCoachingPair[] = [...dailyReports]
+    .sort((a, b) => b.reportDate.localeCompare(a.reportDate))
+    .map((r) => {
+      if (r.isOnTime) eodOnTimeCount += 1;
+      if (r.cooReviewed) cooReviewedCount += 1;
+      if (r.cooRating === 'EXCEEDS') ratingsBreakdown.EXCEEDS += 1;
+      else if (r.cooRating === 'MEETS') ratingsBreakdown.MEETS += 1;
+      else if (r.cooRating === 'NEEDS_COACHING') ratingsBreakdown.NEEDS_COACHING += 1;
+
+      let lagHours: number | null = null;
+      if (r.cooReviewed && r.cooReviewedAt && r.submittedAt) {
+        const diffMs =
+          new Date(r.cooReviewedAt).getTime() - new Date(r.submittedAt).getTime();
+        if (diffMs >= 0) {
+          lagHours = Math.round((diffMs / 3600000) * 10) / 10;
+          reviewLags.push(lagHours);
+        }
+      }
+
+      const closer = empMap.get(r.closerId);
+      const reviewer = r.cooReviewedById ? empMap.get(r.cooReviewedById) : null;
+
+      return {
+        reportId: r.id,
+        reportDate: r.reportDate,
+        closerId: r.closerId,
+        closerName: closer?.name || 'Closer',
+        submittedAt: r.submittedAt,
+        isOnTime: r.isOnTime,
+        workedCount: r.workedCount,
+        assignedCount: r.assignedCount,
+        unworkedCount: r.unworkedCount,
+        supportNeededFromCoo: r.supportNeededFromCoo || '',
+        winsSummary: r.winsSummary || '',
+        topObjections: r.topObjections || '',
+        cooReviewed: r.cooReviewed,
+        reviewerName: reviewer?.name || null,
+        reviewerRole: reviewer?.role || null,
+        cooReviewedAt: r.cooReviewedAt || null,
+        cooRating: (r.cooRating as string) || null,
+        cooFeedback: r.cooFeedback || null,
+        reviewLagHours: lagHours,
+      };
+    });
+
+  const avgCooReviewLagHours =
+    reviewLags.length > 0
+      ? Math.round((reviewLags.reduce((a, b) => a + b, 0) / reviewLags.length) * 10) / 10
+      : null;
+
+  // Daily Ledger across all dates present in assignments or reports (plus todayIST)
+  const dateSet = new Set<string>([todayIST]);
+  for (const a of activeAssignments) dateSet.add(a.batchDate);
+  for (const r of dailyReports) dateSet.add(r.reportDate);
+
+  const dailyLedger: CooCloserDailyAuditRow[] = Array.from(dateSet)
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, 14)
+    .map((date) => {
+      const dayAssns = activeAssignments.filter((a) => a.batchDate === date);
+      const dayMetrics = computeCloserBatchMetrics(dayAssns, leadsMap);
+      const cooDisp = dayAssns.filter((a) => cooIds.has(a.assignedById)).length;
+      const mgrDisp = dayAssns.length - cooDisp;
+      const dayReports = dailyReports.filter((r) => r.reportDate === date);
+      const dayReviewed = dayReports.filter((r) => r.cooReviewed);
+      const dayLags = dayReviewed
+        .map((r) => {
+          if (!r.cooReviewedAt || !r.submittedAt) return null;
+          const diff = new Date(r.cooReviewedAt).getTime() - new Date(r.submittedAt).getTime();
+          return diff >= 0 ? Math.round((diff / 3600000) * 10) / 10 : null;
+        })
+        .filter((x): x is number => x !== null);
+
+      const flags: string[] = [];
+      if (todayQuotaTarget > 0 && dayAssns.length > 0 && dayAssns.length < todayQuotaTarget) {
+        flags.push(`Quota ${dayAssns.length}/${todayQuotaTarget}`);
+      }
+      if (dayMetrics.unworkedCount > 0) {
+        flags.push(`${dayMetrics.unworkedCount} Unworked`);
+      }
+      if (dayReports.length > 0 && dayReviewed.length < dayReports.length) {
+        flags.push('COO Review Pending');
+      }
+      if (dayAssns.length > 0 && dayReports.length === 0 && date < todayIST) {
+        flags.push('EOD Missing');
+      }
+
+      return {
+        date,
+        cooDispatched: cooDisp,
+        managerDispatched: mgrDisp,
+        totalDispatched: dayAssns.length,
+        quotaTarget: todayQuotaTarget,
+        worked: dayMetrics.workedCount,
+        unworked: dayMetrics.unworkedCount,
+        closedWon: dayMetrics.closedWonCount,
+        eodSubmitted: dayReports.length,
+        eodOnTime: dayReports.filter((r) => r.isOnTime).length,
+        cooReviewed: dayReviewed.length,
+        avgReviewLagHours:
+          dayLags.length > 0
+            ? Math.round((dayLags.reduce((a, b) => a + b, 0) / dayLags.length) * 10) / 10
+            : null,
+        flags,
+      };
+    });
+
+  return {
+    todayIST,
+    todayQuotaDispatched,
+    todayQuotaTarget,
+    todayQuotaRemaining,
+    todayCooDispatched,
+    todayManagerDispatched,
+    todayCloserWorked: todayBatchMetrics.workedCount,
+    todayCloserUnworked: todayBatchMetrics.unworkedCount,
+    totalDispatchedByCoo,
+    totalDispatchedByManager,
+    totalActiveAssignments: activeAssignments.length,
+    overallTouchRatePct,
+    avgFirstTouchMins: overallMetrics.avgTimeToFirstTouchMins,
+    totalEodReports: dailyReports.length,
+    eodOnTimeCount,
+    cooReviewedCount,
+    pendingCooReviewCount: Math.max(0, dailyReports.length - cooReviewedCount),
+    avgCooReviewLagHours,
+    ratingsBreakdown,
+    jointClosedWonCount,
+    jointNetRevenueInr,
+    dailyLedger,
+    coachingLoop,
+  };
 }

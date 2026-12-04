@@ -1,8 +1,25 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Lead, Employee, CustomFieldDefinition } from '@/types';
+import { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
+import {
+  Lead,
+  Employee,
+  CustomFieldDefinition,
+  CloserLeadAssignmentRecord,
+} from '@/types';
 import { updateLead, deleteLead } from '@/services/leadService';
+import {
+  dispatchCloserLeads,
+  getCloserDailyQuotaSnapshot,
+  removeAssignmentFromBatch,
+} from '@/services/closerService';
+import {
+  CLOSER_CONSTANTS,
+  computeCloserDailyQuotaSummary,
+  getDispositionMeta,
+} from '@/lib/closerEngine';
+import { toIstDateKey } from '@/lib/hiringMetrics';
 import { extractCustomFields } from '@/lib/customFieldsUtils';
 import { toast } from 'sonner';
 import { Label } from '@/components/ui/primitives';
@@ -36,6 +53,10 @@ import {
   Sparkles,
   Building2,
   Globe,
+  Send,
+  Target,
+  UserPlus,
+  XCircle,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -62,6 +83,9 @@ type Props = {
   employees: Employee[];
   customFieldDefs: CustomFieldDefinition[];
   isManager?: boolean;
+  currentUserRole?: string;
+  todayCloserAssignments?: CloserLeadAssignmentRecord[];
+  onCloserAssignmentsChanged?: (assignments: CloserLeadAssignmentRecord[]) => void;
   initialMode?: 'view' | 'edit';
   onLeadUpdated?: (updatedLead: Lead) => void;
   onLeadDeleted?: (leadId: string) => void;
@@ -74,6 +98,9 @@ export default function EditLeadModal({
   employees,
   customFieldDefs,
   isManager = false,
+  currentUserRole,
+  todayCloserAssignments,
+  onCloserAssignmentsChanged,
   initialMode = 'view',
   onLeadUpdated,
   onLeadDeleted,
@@ -89,6 +116,64 @@ export default function EditLeadModal({
   const [liveDemoCompleted, setLiveDemoCompleted] = useState<boolean>(false);
   const [freeTrialEnrolled, setFreeTrialEnrolled] = useState<boolean>(false);
   const [isUpsell, setIsUpsell] = useState<boolean>(false);
+
+  // Direct COO / Manager → Closer Dispatch & Live Daily Quota State
+  const canDispatchToCloser =
+    currentUserRole === 'COO' || currentUserRole === 'Manager';
+  const todayIST = useMemo(() => toIstDateKey(new Date()), []);
+  const closers = useMemo(
+    () => employees.filter((e) => e.role === 'Closer'),
+    [employees]
+  );
+  const [liveCloserAssignments, setLiveCloserAssignments] = useState<
+    CloserLeadAssignmentRecord[]
+  >(todayCloserAssignments || []);
+  const [selectedCloserId, setSelectedCloserId] = useState<string>(
+    closers[0]?.id || ''
+  );
+  const [closerBriefingNote, setCloserBriefingNote] = useState<string>('');
+  const [sendingToCloser, setSendingToCloser] = useState<boolean>(false);
+  const [removingFromCloser, setRemovingFromCloser] = useState<boolean>(false);
+  const [loadingQuota, setLoadingQuota] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (todayCloserAssignments) {
+      setLiveCloserAssignments(todayCloserAssignments);
+    }
+  }, [todayCloserAssignments]);
+
+  useEffect(() => {
+    if (!selectedCloserId && closers.length > 0) {
+      setSelectedCloserId(closers[0].id);
+    }
+  }, [closers, selectedCloserId]);
+
+  useEffect(() => {
+    if (!isOpen || !canDispatchToCloser) return;
+    let active = true;
+    setLoadingQuota(true);
+    setCloserBriefingNote('');
+    getCloserDailyQuotaSnapshot(todayIST)
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.assignments) {
+          setLiveCloserAssignments(res.assignments);
+          onCloserAssignmentsChanged?.(res.assignments);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingQuota(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, canDispatchToCloser, todayIST, selectedLead?.leadId]);
+
+  const quotaSummary = useMemo(
+    () => computeCloserDailyQuotaSummary(employees, liveCloserAssignments, todayIST),
+    [employees, liveCloserAssignments, todayIST]
+  );
 
   useEffect(() => {
     setCurrentLead(selectedLead);
@@ -113,6 +198,83 @@ export default function EditLeadModal({
   }, [isOpen, initialMode, selectedLead?.leadId]);
 
   if (!currentLead) return null;
+
+  const activeCloserId = selectedCloserId || closers[0]?.id || '';
+  const selectedCloserQuota =
+    quotaSummary.closers.find((c) => c.closerId === activeCloserId) ||
+    quotaSummary.closers[0] ||
+    null;
+  const existingTodayAssignment = liveCloserAssignments.find(
+    (a) => a.leadId === currentLead.leadId && a.batchDate === todayIST && !a.isRecycled
+  );
+  const existingTodayCloser = existingTodayAssignment
+    ? employees.find((e) => e.id === existingTodayAssignment.closerId)
+    : null;
+  const assignedCloser = currentLead.closerId
+    ? employees.find((e) => e.id === currentLead.closerId)
+    : null;
+  const isClosedStage =
+    currentLead.status === 'Converted' || currentLead.status === 'Lost';
+
+  const handleSendDirectToCloser = async () => {
+    if (!activeCloserId) {
+      toast.error('Please select a Closer first.');
+      return;
+    }
+    setSendingToCloser(true);
+    const briefingNotes: Record<string, string> = {};
+    if (closerBriefingNote.trim()) {
+      briefingNotes[currentLead.leadId] = closerBriefingNote.trim();
+    }
+    const res = await dispatchCloserLeads({
+      closerId: activeCloserId,
+      leadIds: [currentLead.leadId],
+      batchDate: todayIST,
+      briefingNotes,
+    });
+    setSendingToCloser(false);
+
+    if (res.success) {
+      const targetName =
+        employees.find((e) => e.id === activeCloserId)?.name || 'Closer';
+      toast.success(
+        `Sent "${currentLead.name}" to ${targetName} (${res.totalForDay}/${CLOSER_CONSTANTS.DAILY_LEAD_QUOTA} daily quota today).`
+      );
+      setCloserBriefingNote('');
+      const updatedLead: Lead = { ...currentLead, closerId: activeCloserId };
+      setCurrentLead(updatedLead);
+      onLeadUpdated?.(updatedLead);
+
+      const refreshed = await getCloserDailyQuotaSnapshot(todayIST);
+      if (refreshed.success && refreshed.assignments) {
+        setLiveCloserAssignments(refreshed.assignments);
+        onCloserAssignmentsChanged?.(refreshed.assignments);
+      }
+      router.refresh();
+    } else {
+      toast.error(res.error || 'Failed to send lead to Closer.');
+    }
+  };
+
+  const handleRemoveFromTodayCloserBatch = async (assignmentId: string) => {
+    setRemovingFromCloser(true);
+    const res = await removeAssignmentFromBatch(assignmentId);
+    setRemovingFromCloser(false);
+    if (res.success) {
+      toast.success('Removed lead from today’s Closer batch. Daily slot freed.');
+      const refreshed = await getCloserDailyQuotaSnapshot(todayIST);
+      if (refreshed.success && refreshed.assignments) {
+        setLiveCloserAssignments(refreshed.assignments);
+        onCloserAssignmentsChanged?.(refreshed.assignments);
+      }
+      const updatedLead: Lead = { ...currentLead, closerId: null };
+      setCurrentLead(updatedLead);
+      onLeadUpdated?.(updatedLead);
+      router.refresh();
+    } else {
+      toast.error(res.error || 'Failed to remove lead from batch.');
+    }
+  };
 
   const cf = (currentLead.customFields as Record<string, any>) || {};
   const getEmployeeName = (id: string) =>
@@ -265,6 +427,11 @@ export default function EditLeadModal({
                         90-Day Upsell
                       </span>
                     )}
+                    {assignedCloser && (
+                      <span className="inline-flex items-center gap-1 text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 px-2.5 py-0.5 rounded-full border border-teal-200 dark:border-teal-800">
+                        <Target className="w-3 h-3" /> Closer: {assignedCloser.name}
+                      </span>
+                    )}
                     <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
                       <User className="w-3.5 h-3.5" />
                       Assigned to{' '}
@@ -344,6 +511,225 @@ export default function EditLeadModal({
             animate={{ opacity: 1, y: 0 }}
             className="p-6 sm:p-8 space-y-6"
           >
+            {/* COO / Manager Direct Closer Dispatch & Daily Quota Counter */}
+            {canDispatchToCloser && (
+              <section
+                data-testid="modal-closer-dispatch-panel"
+                className="p-5 rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white border border-indigo-500/40 shadow-md space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+                      <Send size={17} />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                        Send Lead Directly to Closer
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-indigo-200">
+                          {todayIST} IST
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-indigo-200/80">
+                        {currentUserRole === 'COO'
+                          ? 'COO Direct Handoff • Preserves original setter credit'
+                          : 'Manager Direct Handoff • Preserves original setter credit'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Live Daily Quota Counter Badge */}
+                  {selectedCloserQuota ? (
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="px-3.5 py-1.5 rounded-xl bg-white/10 border border-white/15 text-right">
+                        <div className="text-[10px] uppercase tracking-wider text-indigo-200 font-bold">
+                          Daily Quota Sent
+                        </div>
+                        <div
+                          data-testid="modal-closer-quota-counter"
+                          className="text-base font-black tabular-nums leading-tight"
+                        >
+                          <span
+                            className={
+                              selectedCloserQuota.dispatchedToday >= selectedCloserQuota.quota
+                                ? 'text-emerald-400'
+                                : 'text-amber-300'
+                            }
+                          >
+                            {selectedCloserQuota.dispatchedToday}
+                          </span>
+                          <span className="text-white/60"> / {selectedCloserQuota.quota}</span>
+                        </div>
+                      </div>
+                      <div
+                        className={`px-3 py-1.5 rounded-xl border text-center ${
+                          selectedCloserQuota.remaining === 0
+                            ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                            : 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                        }`}
+                      >
+                        <div className="text-[10px] uppercase tracking-wider font-bold">
+                          Remaining
+                        </div>
+                        <div className="text-base font-black tabular-nums leading-tight">
+                          {selectedCloserQuota.remaining}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {closers.length === 0 ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-white/5 border border-white/10 text-xs">
+                    <span className="text-indigo-100">
+                      No Closer employee is onboarded yet. Add a Closer in Team Directory to start
+                      dispatching up to {CLOSER_CONSTANTS.DAILY_LEAD_QUOTA} daily leads.
+                    </span>
+                    <Link
+                      href="/team"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold shrink-0"
+                    >
+                      <UserPlus size={13} /> Onboard Closer
+                    </Link>
+                  </div>
+                ) : (
+                  <>
+                    {/* Daily Quota Progress Bar */}
+                    {selectedCloserQuota && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-indigo-200">
+                          <span>
+                            {selectedCloserQuota.closerName}&apos;s Daily Dispatch Progress
+                            {loadingQuota ? ' (syncing...)' : ''}
+                          </span>
+                          <span className="font-mono font-bold">
+                            {selectedCloserQuota.remaining === 0
+                              ? 'Daily Quota Filled (10/10)'
+                              : `${selectedCloserQuota.remaining} slot${
+                                  selectedCloserQuota.remaining === 1 ? '' : 's'
+                                } left today`}
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              selectedCloserQuota.dispatchedToday >= selectedCloserQuota.quota
+                                ? 'bg-emerald-400'
+                                : 'bg-amber-400'
+                            }`}
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (selectedCloserQuota.dispatchedToday /
+                                    selectedCloserQuota.quota) *
+                                    100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* State 1: Already sent today */}
+                    {existingTodayAssignment ? (
+                      <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                            <span className="font-bold text-emerald-200">
+                              Sent to {existingTodayCloser?.name || 'Closer'} today (Slot #
+                              {existingTodayAssignment.slotNumber} of{' '}
+                              {CLOSER_CONSTANTS.DAILY_LEAD_QUOTA})
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-white">
+                              {getDispositionMeta(existingTodayAssignment.disposition).shortLabel}
+                            </span>
+                          </div>
+                          {existingTodayAssignment.cooBriefingNote && (
+                            <p className="text-[11px] text-emerald-100/90 pl-6">
+                              Brief: {existingTodayAssignment.cooBriefingNote}
+                            </p>
+                          )}
+                        </div>
+                        {existingTodayAssignment.disposition === 'UNWORKED' && (
+                          <button
+                            type="button"
+                            disabled={removingFromCloser}
+                            onClick={() =>
+                              handleRemoveFromTodayCloserBatch(existingTodayAssignment.id)
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold shrink-0 disabled:opacity-50"
+                          >
+                            <XCircle size={13} />
+                            {removingFromCloser ? 'Removing...' : 'Undo / Free Slot'}
+                          </button>
+                        )}
+                      </div>
+                    ) : isClosedStage ? (
+                      <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-indigo-200">
+                        This lead is already marked <strong>{currentLead.status}</strong> and cannot
+                        be dispatched to a Closer.
+                      </div>
+                    ) : (
+                      /* State 2: Open lead ready for direct 1-click dispatch */
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                        <div className="md:col-span-4">
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-200 mb-1">
+                            Target Closer
+                          </label>
+                          <select
+                            value={activeCloserId}
+                            onChange={(e) => setSelectedCloserId(e.target.value)}
+                            className="w-full h-10 rounded-xl border border-white/20 bg-slate-900/90 px-3 text-xs font-bold text-white outline-none focus:border-amber-400"
+                          >
+                            {quotaSummary.closers.map((c) => (
+                              <option key={c.closerId} value={c.closerId}>
+                                {c.closerName} ({c.dispatchedToday}/{c.quota} • {c.remaining} left)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="md:col-span-5">
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-200 mb-1">
+                            COO Briefing Note (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={closerBriefingNote}
+                            onChange={(e) => setCloserBriefingNote(e.target.value)}
+                            placeholder="e.g., Pitch POS+PMS combo, ask for owner..."
+                            className="w-full h-10 rounded-xl border border-white/20 bg-white/10 px-3 text-xs text-white placeholder:text-indigo-200/60 outline-none focus:border-amber-400"
+                          />
+                        </div>
+
+                        <div className="md:col-span-3">
+                          <button
+                            type="button"
+                            disabled={
+                              sendingToCloser ||
+                              !selectedCloserQuota ||
+                              selectedCloserQuota.remaining <= 0
+                            }
+                            onClick={handleSendDirectToCloser}
+                            className="w-full h-10 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <Send size={13} />
+                            {sendingToCloser
+                              ? 'Sending...'
+                              : !selectedCloserQuota || selectedCloserQuota.remaining <= 0
+                              ? 'Quota Full (10/10)'
+                              : `Send (Slot #${selectedCloserQuota.dispatchedToday + 1}/10)`}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+
             {/* Schedule A Modular Subscription & Demo Summary */}
             <section className="p-5 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

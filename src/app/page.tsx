@@ -13,9 +13,25 @@ import EmployeeView from './components/EmployeeView';
 import CloserWorkspace from './components/CloserWorkspace';
 import { prisma } from '@/lib/prisma';
 import { getCustomFieldDefinitions } from '@/services/customFieldService';
-import { AlertCircle, ShieldCheck, Clock, Building2, Award, ArrowRight } from 'lucide-react';
+import {
+  AlertCircle,
+  ShieldCheck,
+  Clock,
+  Building2,
+  Award,
+  ArrowRight,
+  Eye,
+  Send,
+  MessageSquare,
+} from 'lucide-react';
 import Link from 'next/link';
 import { COO_CONTRACT_CONSTANTS, calculateCooVesting } from '@/lib/cooCompensation';
+import {
+  computeCooCloserOversightSummary,
+  isPrimaryManager,
+  PRIMARY_MANAGER_EMAIL,
+} from '@/lib/closerEngine';
+import { loadCooCloserOversightStreams } from '@/lib/db/closerOversight';
 import { CloserDailyReportRecord, CloserLeadAssignmentRecord } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -26,9 +42,11 @@ export default async function Home() {
   if (!session || !session.user) redirect('/login');
 
   const role = (session.user as any).role || 'Employee';
+  const userEmail = (session.user as any).email || '';
   const loggedInEmployeeId = (session.user as any).employeeId;
   const isManager = role === 'Manager' || role === 'COO' || role === 'HR';
   const canViewCoo = role === 'Manager' || role === 'COO';
+  const primaryManager = isPrimaryManager(role, userEmail);
   const isHR = role === 'HR';
   const isCloser = role === 'Closer';
 
@@ -88,11 +106,32 @@ export default async function Home() {
             take: 300,
           })
           .catch(() => [])
+      : primaryManager
+      ? prisma.closerLeadAssignment
+          .findMany({
+            orderBy: [{ batchDate: 'desc' }, { slotNumber: 'asc' }],
+            take: 400,
+          })
+          .catch(() => [])
+      : canViewCoo
+      ? prisma.closerLeadAssignment
+          .findMany({
+            where: { batchDate: todayIST, isRecycled: false },
+            orderBy: { slotNumber: 'asc' },
+          })
+          .catch(() => [])
       : Promise.resolve([]),
     isCloser && loggedInEmployeeId
       ? prisma.closerDailyReport
           .findMany({
             where: { closerId: loggedInEmployeeId },
+            orderBy: { reportDate: 'desc' },
+            take: 60,
+          })
+          .catch(() => [])
+      : primaryManager
+      ? prisma.closerDailyReport
+          .findMany({
             orderBy: { reportDate: 'desc' },
             take: 60,
           })
@@ -148,6 +187,23 @@ export default async function Home() {
   const currentMonthHours = Math.round((currentMonthMinutes / 60) * 10) / 10;
   const completedVestingMonths = cooMonthlyLedgers.filter(l => l.qualifiesAsCompletedMonth).length;
   const vestingState = calculateCooVesting({ completedMonths: completedVestingMonths });
+
+  const todayCloserAssignments = closerAssignments.filter(
+    (a) => a.batchDate === todayIST && !a.isRecycled
+  );
+
+  const oversightSummary = primaryManager
+    ? computeCooCloserOversightSummary({
+        employees,
+        leads,
+        assignments: closerAssignments,
+        dailyReports: closerDailyReports,
+      })
+    : null;
+
+  const primaryOversightStreams = primaryManager
+    ? await loadCooCloserOversightStreams(employees)
+    : { cooCloserMessages: [], cooCloserAuditLogs: [] };
 
   return (
     <DashboardLayout role={role}>
@@ -230,6 +286,71 @@ export default async function Home() {
           </div>
         )}
 
+        {primaryManager && oversightSummary && (
+          <div className="bg-white dark:bg-gray-900 p-5 rounded-3xl shadow-sm border border-amber-300/70 dark:border-amber-800/60 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  <Eye size={12} /> Manager Oversight ({PRIMARY_MANAGER_EMAIL})
+                </span>
+                <span className="text-[11px] font-mono text-gray-500">
+                  COO ↔ Closer Relationship Pulse ({todayIST} IST)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-gray-700 dark:text-gray-300">
+                <span className="inline-flex items-center gap-1.5">
+                  <Send size={13} className="text-indigo-500" />
+                  Today&apos;s Quota:{' '}
+                  <strong className="font-mono text-gray-900 dark:text-white">
+                    {oversightSummary.todayQuotaDispatched}/{oversightSummary.todayQuotaTarget}
+                  </strong>{' '}
+                  <span className="text-gray-500">
+                    (COO: {oversightSummary.todayCooDispatched} • Mgr:{' '}
+                    {oversightSummary.todayManagerDispatched})
+                  </span>
+                </span>
+                <span>
+                  Closer Worked Today:{' '}
+                  <strong className="text-emerald-600 dark:text-emerald-400">
+                    {oversightSummary.todayCloserWorked}
+                  </strong>
+                  {oversightSummary.todayCloserUnworked > 0 && (
+                    <span className="text-rose-600 dark:text-rose-400 font-bold ml-1">
+                      ({oversightSummary.todayCloserUnworked} unworked)
+                    </span>
+                  )}
+                </span>
+                <span>
+                  Pending COO EOD Reviews:{' '}
+                  <strong
+                    className={
+                      oversightSummary.pendingCooReviewCount > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }
+                  >
+                    {oversightSummary.pendingCooReviewCount}
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <MessageSquare size={12} className="text-purple-500" />
+                  COO↔Closer Messages:{' '}
+                  <strong className="text-gray-900 dark:text-white">
+                    {primaryOversightStreams.cooCloserMessages.length}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            <Link
+              href="/coo?tab=oversight"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition-colors shrink-0"
+            >
+              <Eye size={14} /> Monitor COO ↔ Closer Activities <ArrowRight size={14} />
+            </Link>
+          </div>
+        )}
+
         {isManager ? (
           <ManagerView
             employees={employees}
@@ -238,6 +359,8 @@ export default async function Home() {
             auditLogs={auditLogs}
             hiringRecords={hiringRecords}
             isHR={isHR}
+            currentUserRole={role}
+            todayCloserAssignments={todayCloserAssignments}
             customFieldDefs={customFields}
           />
         ) : isCloser && closerEmployee && closerSalaryReport ? (

@@ -12,9 +12,22 @@ export async function getSessionUser() {
 }
 
 export async function requireManager() {
-  const user = await getSessionUser();
-  if (!user || user.role !== 'Manager') {
+  const user = await getServerSession(authOptions);
+  const u = user?.user as any;
+  if (!u || u.role !== 'Manager') {
     throw new Error('Forbidden: Sole Proprietor / Manager access required.');
+  }
+  return u;
+}
+
+export async function requirePrimaryManager() {
+  const user = await getSessionUser();
+  if (
+    !user ||
+    user.role !== 'Manager' ||
+    String(user.email || '').trim().toLowerCase() !== 'metachasm@gmail.com'
+  ) {
+    throw new Error('Forbidden: Primary Manager (metachasm@gmail.com) access required.');
   }
   return user;
 }
@@ -39,26 +52,30 @@ export async function logAction(action: string, details: any) {
   try {
     const user = await getSessionUser();
     if (!user?.employeeId) return;
-    
+
     await prisma.auditLog.create({
       data: {
         employeeId: user.employeeId,
         action,
         details: JSON.stringify(details),
-      }
+      },
     });
   } catch (e) {
-    console.error("Audit log failed:", e);
+    console.error('Audit log failed:', e);
   }
 }
 
-export async function createNotification(recipientId: string, message: string, link: string | null = null) {
+export async function createNotification(
+  recipientId: string,
+  message: string,
+  link: string | null = null
+) {
   try {
     await prisma.notification.create({
-      data: { recipientId, message, link }
+      data: { recipientId, message, link },
     });
   } catch (e) {
-    console.error("Notification failed:", e);
+    console.error('Notification failed:', e);
   }
 }
 
@@ -66,7 +83,7 @@ export async function markNotificationRead(id: string) {
   try {
     await prisma.notification.update({
       where: { id },
-      data: { read: true }
+      data: { read: true },
     });
     revalidatePath('/');
     return { success: true };
@@ -79,14 +96,13 @@ export async function getMyNotifications() {
   try {
     const user = await getSessionUser();
     if (!user?.employeeId) return [];
-    
+
     return await prisma.notification.findMany({
       where: { recipientId: user.employeeId, read: false },
       orderBy: { createdAt: 'desc' },
-      take: 10
+      take: 10,
     });
   } catch {
     return [];
   }
 }
-

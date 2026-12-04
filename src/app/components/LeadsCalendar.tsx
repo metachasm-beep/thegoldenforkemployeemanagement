@@ -1,6 +1,11 @@
 'use client';
 
-import { Lead, Employee, CustomFieldDefinition } from '@/types';
+import {
+  Lead,
+  Employee,
+  CustomFieldDefinition,
+  CloserLeadAssignmentRecord,
+} from '@/types';
 import { useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import EditLeadModal from './EditLeadModal';
@@ -10,6 +15,9 @@ type Props = {
   employees: Employee[];
   customFieldDefs?: CustomFieldDefinition[];
   isManager?: boolean;
+  currentUserRole?: string;
+  todayCloserAssignments?: CloserLeadAssignmentRecord[];
+  onCloserAssignmentsChanged?: (assignments: CloserLeadAssignmentRecord[]) => void;
   onLeadUpdated?: (updatedLead: Lead) => void;
   onLeadDeleted?: (leadId: string) => void;
 };
@@ -19,6 +27,9 @@ export default function LeadsCalendar({
   employees,
   customFieldDefs = [],
   isManager = false,
+  currentUserRole,
+  todayCloserAssignments,
+  onCloserAssignmentsChanged,
   onLeadUpdated,
   onLeadDeleted,
 }: Props) {
@@ -151,6 +162,9 @@ export default function LeadsCalendar({
         employees={employees}
         customFieldDefs={customFieldDefs}
         isManager={isManager}
+        currentUserRole={currentUserRole}
+        todayCloserAssignments={todayCloserAssignments}
+        onCloserAssignmentsChanged={onCloserAssignmentsChanged}
         initialMode="view"
         onLeadUpdated={(updated) => {
           setSelectedLead((prev) =>

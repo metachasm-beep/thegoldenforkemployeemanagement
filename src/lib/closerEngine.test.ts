@@ -2,12 +2,20 @@ import {
   calculateCloserMonthlyCompensation,
   CLOSER_CONSTANTS,
   computeCloserBatchMetrics,
+  computeCloserDailyQuotaSummary,
+  computeCooCloserOversightSummary,
   evaluateCloserEodSubmission,
+  isPrimaryManager,
   partitionCloserQueue,
   selectSmartFillLeads,
 } from './closerEngine';
 import { generateSalaryReport } from './payroll';
-import { CloserLeadAssignmentRecord, Employee, Lead } from '@/types';
+import {
+  CloserDailyReportRecord,
+  CloserLeadAssignmentRecord,
+  Employee,
+  Lead,
+} from '@/types';
 
 function makeLead(overrides: Partial<Lead> & { leadId: string }): Lead {
   return {
@@ -274,5 +282,135 @@ describe('Closer Engine (Probation ₹30k -> ₹60k + 10% Incentive, 9 PM IST EO
     // Active Setter keeps sourcing count (leads = 1) but does NOT double-count conversion
     expect(setterReport.leads).toBe(1);
     expect(setterReport.conversions).toBe(0);
+  });
+
+  it('restricts Primary Manager oversight strictly to Manager metachasm@gmail.com', () => {
+    expect(isPrimaryManager('Manager', 'metachasm@gmail.com')).toBe(true);
+    expect(isPrimaryManager('Manager', 'METACHASM@GMAIL.COM')).toBe(true);
+    expect(isPrimaryManager('Manager', 'other-manager@gmail.com')).toBe(false);
+    expect(isPrimaryManager('COO', 'metachasm@gmail.com')).toBe(false);
+    expect(isPrimaryManager('COO', 'ankurotto@gmail.com')).toBe(false);
+    expect(isPrimaryManager('Closer', 'closer@example.com')).toBe(false);
+  });
+
+  it('computes accurate per-Closer daily dispatch quota counter ignoring recycled and prior-day rows', () => {
+    const employees = [
+      { id: 'coo-1', name: 'Ankur Otto', email: 'ankurotto@gmail.com', role: 'COO' },
+      { id: 'closer-1', name: 'Riya Closer', email: 'riya@example.com', role: 'Closer' },
+      { id: 'closer-2', name: 'Kabir Closer', email: 'kabir@example.com', role: 'Closer' },
+    ];
+    const assignments: CloserLeadAssignmentRecord[] = [
+      makeAssignment({ id: 'a1', leadId: 'l1', closerId: 'closer-1', batchDate: '2026-12-05', slotNumber: 1 }),
+      makeAssignment({ id: 'a2', leadId: 'l2', closerId: 'closer-1', batchDate: '2026-12-05', slotNumber: 2 }),
+      makeAssignment({ id: 'a3', leadId: 'l3', closerId: 'closer-1', batchDate: '2026-12-05', slotNumber: 3, isRecycled: true }),
+      makeAssignment({ id: 'a4', leadId: 'l4', closerId: 'closer-1', batchDate: '2026-12-04', slotNumber: 1 }),
+      makeAssignment({ id: 'a5', leadId: 'l5', closerId: 'closer-2', batchDate: '2026-12-05', slotNumber: 1 }),
+    ];
+
+    const summary = computeCloserDailyQuotaSummary(employees, assignments, '2026-12-05');
+    expect(summary.totalQuota).toBe(20);
+    expect(summary.totalDispatchedToday).toBe(3);
+    expect(summary.totalRemaining).toBe(17);
+
+    const riya = summary.closers.find((c) => c.closerId === 'closer-1')!;
+    expect(riya.dispatchedToday).toBe(2);
+    expect(riya.remaining).toBe(8);
+    expect(riya.leadIdsToday).toEqual(['l1', 'l2']);
+  });
+
+  it('aggregates COO ↔ Closer oversight metrics, coaching turnaround lag, and daily ledger flags', () => {
+    const employees = [
+      { id: 'mgr-1', name: 'Paul', email: 'metachasm@gmail.com', role: 'Manager' },
+      { id: 'coo-1', name: 'Ankur Otto', email: 'ankurotto@gmail.com', role: 'COO' },
+      { id: 'closer-1', name: 'Riya Closer', email: 'riya@example.com', role: 'Closer' },
+    ];
+    const leads = [
+      makeLead({ leadId: 'l1', closerId: 'closer-1', status: 'Converted', customFields: { netAnnualRevenue: 34999 } }),
+      makeLead({ leadId: 'l2', closerId: 'closer-1', status: 'Lead Captured' }),
+      makeLead({ leadId: 'l3', closerId: 'closer-1', status: 'Proposal Sent' }),
+    ];
+    const assignments: CloserLeadAssignmentRecord[] = [
+      makeAssignment({
+        id: 'a1',
+        leadId: 'l1',
+        closerId: 'closer-1',
+        assignedById: 'coo-1',
+        batchDate: '2026-12-05',
+        assignedAt: '2026-12-05T04:00:00.000Z',
+        firstTouchedAt: '2026-12-05T04:20:00.000Z',
+        disposition: 'CLOSED_WON',
+      }),
+      makeAssignment({
+        id: 'a2',
+        leadId: 'l2',
+        closerId: 'closer-1',
+        assignedById: 'coo-1',
+        batchDate: '2026-12-05',
+        assignedAt: '2026-12-05T04:00:00.000Z',
+        disposition: 'UNWORKED',
+      }),
+      makeAssignment({
+        id: 'a3',
+        leadId: 'l3',
+        closerId: 'closer-1',
+        assignedById: 'mgr-1',
+        batchDate: '2026-12-04',
+        assignedAt: '2026-12-04T04:00:00.000Z',
+        firstTouchedAt: '2026-12-04T04:40:00.000Z',
+        disposition: 'PROPOSAL_SENT',
+      }),
+    ];
+    const dailyReports: CloserDailyReportRecord[] = [
+      {
+        id: 'rep-1',
+        closerId: 'closer-1',
+        reportDate: '2026-12-04',
+        deadlineAt: '2026-12-04T15:30:00.000Z',
+        submittedAt: '2026-12-04T15:00:00.000Z',
+        isOnTime: true,
+        assignedCount: 1,
+        workedCount: 1,
+        unworkedCount: 0,
+        connectedCount: 1,
+        demosCount: 0,
+        proposalsSentCount: 1,
+        sentForVerificationCount: 0,
+        closedWonCount: 0,
+        lostCount: 0,
+        netRevenueClosed: 0,
+        winsSummary: 'Sent proposal',
+        topObjections: 'Price',
+        tomorrowHotClosures: 'Venue A',
+        supportNeededFromCoo: 'Need custom discount approval',
+        cooReviewed: true,
+        cooReviewedById: 'coo-1',
+        cooReviewedAt: '2026-12-04T17:00:00.000Z',
+        cooRating: 'EXCEEDS',
+        cooFeedback: 'Approved 10% annual bundle discount.',
+      },
+    ];
+
+    const summary = computeCooCloserOversightSummary({
+      employees,
+      leads,
+      assignments,
+      dailyReports,
+      now: new Date('2026-12-05T06:00:00.000Z'),
+    });
+
+    expect(summary.todayCooDispatched).toBe(2);
+    expect(summary.todayManagerDispatched).toBe(0);
+    expect(summary.todayQuotaRemaining).toBe(8);
+    expect(summary.totalDispatchedByCoo).toBe(2);
+    expect(summary.totalDispatchedByManager).toBe(1);
+    expect(summary.avgFirstTouchMins).toBe(30); // avg(20, 40)
+    expect(summary.cooReviewedCount).toBe(1);
+    expect(summary.pendingCooReviewCount).toBe(0);
+    expect(summary.avgCooReviewLagHours).toBe(2);
+    expect(summary.ratingsBreakdown.EXCEEDS).toBe(1);
+    expect(summary.jointClosedWonCount).toBe(1);
+    expect(summary.jointNetRevenueInr).toBe(34999);
+    expect(summary.coachingLoop[0].reviewerName).toBe('Ankur Otto');
+    expect(summary.coachingLoop[0].reviewLagHours).toBe(2);
   });
 });

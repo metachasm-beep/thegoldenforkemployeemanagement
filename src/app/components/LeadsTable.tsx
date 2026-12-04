@@ -1,6 +1,11 @@
 'use client';
 
-import { Lead, Employee, CustomFieldDefinition } from '@/types';
+import {
+  Lead,
+  Employee,
+  CustomFieldDefinition,
+  CloserLeadAssignmentRecord,
+} from '@/types';
 import { updateLead } from '@/services/leadService';
 import { useState, useMemo } from 'react';
 import { toast } from 'sonner';
@@ -13,6 +18,9 @@ type Props = {
   employees: Employee[];
   customFieldDefs?: CustomFieldDefinition[];
   isManager?: boolean;
+  currentUserRole?: string;
+  todayCloserAssignments?: CloserLeadAssignmentRecord[];
+  onCloserAssignmentsChanged?: (assignments: CloserLeadAssignmentRecord[]) => void;
   onLeadUpdated?: (updatedLead: Lead) => void;
   onLeadDeleted?: (leadId: string) => void;
 };
@@ -24,6 +32,9 @@ export default function LeadsTable({
   employees,
   customFieldDefs = [],
   isManager = false,
+  currentUserRole,
+  todayCloserAssignments,
+  onCloserAssignmentsChanged,
   onLeadUpdated,
   onLeadDeleted,
 }: Props) {
@@ -350,6 +361,9 @@ export default function LeadsTable({
         employees={employees}
         customFieldDefs={customFieldDefs}
         isManager={isManager}
+        currentUserRole={currentUserRole}
+        todayCloserAssignments={todayCloserAssignments}
+        onCloserAssignmentsChanged={onCloserAssignmentsChanged}
         initialMode={modalMode}
         onLeadUpdated={(updated) => {
           setSelectedLead((prev) =>

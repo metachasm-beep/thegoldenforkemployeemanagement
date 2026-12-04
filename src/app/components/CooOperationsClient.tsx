@@ -18,8 +18,11 @@ import {
   Lock,
   PauseCircle,
   Target,
+  Eye,
 } from 'lucide-react';
 import CooCloserDeskTab from './CooCloserDeskTab';
+import ManagerCooCloserMonitor from './ManagerCooCloserMonitor';
+import type { CooCloserChatMessageRecord } from '@/lib/db/closerOversight';
 import {
   COO_PILLARS,
   GOLDEN_FORK_MODULES,
@@ -45,7 +48,9 @@ import { toast } from 'sonner';
 
 type Props = {
   isFounder: boolean;
+  isPrimaryManager?: boolean;
   isCoo: boolean;
+  initialTab?: string;
   cooEmployee: any;
   sessions: any[];
   weeklyReports: any[];
@@ -53,13 +58,27 @@ type Props = {
   deployments: any[];
   closerAssignments?: any[];
   closerDailyReports?: any[];
+  cooCloserMessages?: CooCloserChatMessageRecord[];
+  cooCloserAuditLogs?: any[];
   leads: any[];
   employees: any[];
 };
 
+const VALID_TABS = new Set([
+  'timer',
+  'onboarding',
+  'field_qa',
+  'weekly_reports',
+  'vesting_buyback',
+  'closer_desk',
+  'oversight',
+]);
+
 export default function CooOperationsClient({
   isFounder,
+  isPrimaryManager = false,
   isCoo,
+  initialTab,
   cooEmployee,
   sessions,
   weeklyReports,
@@ -67,13 +86,25 @@ export default function CooOperationsClient({
   deployments,
   closerAssignments = [],
   closerDailyReports = [],
+  cooCloserMessages = [],
+  cooCloserAuditLogs = [],
   leads,
   employees,
 }: Props) {
   const router = useRouter();
+  const resolvedInitialTab =
+    initialTab && VALID_TABS.has(initialTab) && (initialTab !== 'oversight' || isPrimaryManager)
+      ? (initialTab as any)
+      : 'timer';
   const [activeTab, setActiveTab] = useState<
-    'timer' | 'onboarding' | 'field_qa' | 'weekly_reports' | 'vesting_buyback' | 'closer_desk'
-  >('timer');
+    | 'timer'
+    | 'onboarding'
+    | 'field_qa'
+    | 'weekly_reports'
+    | 'vesting_buyback'
+    | 'closer_desk'
+    | 'oversight'
+  >(resolvedInitialTab);
 
   // Active session detection
   const activeSession = sessions.find((s) => s.status === 'ACTIVE');
@@ -385,6 +416,9 @@ export default function CooOperationsClient({
           { id: 'weekly_reports', label: '4. Monday 10 AM Weekly Reports', icon: FileText },
           { id: 'vesting_buyback', label: '5. Vesting, 3% Revenue & Buyback', icon: Scale },
           { id: 'closer_desk', label: '6. Closer Desk & Daily 10-Lead Dispatch', icon: Target },
+          ...(isPrimaryManager
+            ? [{ id: 'oversight', label: '7. COO ↔ Closer Oversight', icon: Eye }]
+            : []),
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -1602,6 +1636,19 @@ export default function CooOperationsClient({
           dailyReports={closerDailyReports}
           isFounder={isFounder}
           isCoo={isCoo}
+        />
+      )}
+
+      {/* TAB 7: PRIMARY MANAGER (metachasm@gmail.com) COO ↔ CLOSER OVERSIGHT MONITOR */}
+      {activeTab === 'oversight' && isPrimaryManager && (
+        <ManagerCooCloserMonitor
+          employees={employees}
+          leads={leads}
+          assignments={closerAssignments}
+          dailyReports={closerDailyReports}
+          cooCloserMessages={cooCloserMessages}
+          cooCloserAuditLogs={cooCloserAuditLogs}
+          cooEmployee={cooEmployee}
         />
       )}
     </div>

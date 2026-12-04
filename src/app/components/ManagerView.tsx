@@ -1,4 +1,11 @@
-import { Employee, Lead, SalaryReport, AuditLog, CustomFieldDefinition } from '@/types';
+import {
+  Employee,
+  Lead,
+  SalaryReport,
+  AuditLog,
+  CustomFieldDefinition,
+  CloserLeadAssignmentRecord,
+} from '@/types';
 import { HiringRecord } from '@/lib/hiringMetrics';
 import LazyManagerDashboard from './LazyManagerDashboard';
 import LeadsBoard from './LeadsBoard';
@@ -12,6 +19,8 @@ type Props = {
   auditLogs: AuditLog[];
   hiringRecords?: HiringRecord[];
   customFieldDefs?: CustomFieldDefinition[];
+  currentUserRole?: string;
+  todayCloserAssignments?: CloserLeadAssignmentRecord[];
 };
 
 export default function ManagerView({
@@ -21,6 +30,8 @@ export default function ManagerView({
   auditLogs,
   hiringRecords = [],
   customFieldDefs = [],
+  currentUserRole,
+  todayCloserAssignments = [],
   isHR = false,
 }: Props & { isHR?: boolean }) {
   return (
@@ -271,6 +282,8 @@ export default function ManagerView({
             initialLeads={leads}
             employees={employees}
             isManager={true}
+            currentUserRole={currentUserRole}
+            initialTodayCloserAssignments={todayCloserAssignments}
             customFieldDefs={customFieldDefs}
           />
         </section>

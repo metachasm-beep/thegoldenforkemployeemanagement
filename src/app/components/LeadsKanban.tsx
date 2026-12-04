@@ -1,6 +1,11 @@
 'use client';
 
-import { Lead, Employee, CustomFieldDefinition } from '@/types';
+import {
+  Lead,
+  Employee,
+  CustomFieldDefinition,
+  CloserLeadAssignmentRecord,
+} from '@/types';
 import { updateLead } from '@/services/leadService';
 import { useState, useEffect } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
@@ -15,6 +20,9 @@ type Props = {
   leads: Lead[];
   employees: Employee[];
   isManager?: boolean;
+  currentUserRole?: string;
+  todayCloserAssignments?: CloserLeadAssignmentRecord[];
+  onCloserAssignmentsChanged?: (assignments: CloserLeadAssignmentRecord[]) => void;
   customFieldDefs?: CustomFieldDefinition[];
   onLeadUpdated?: (updatedLead: Lead) => void;
   onLeadDeleted?: (leadId: string) => void;
@@ -26,6 +34,9 @@ export default function LeadsKanban({
   leads: initialLeads,
   employees,
   isManager = false,
+  currentUserRole,
+  todayCloserAssignments,
+  onCloserAssignmentsChanged,
   customFieldDefs = [],
   onLeadUpdated,
   onLeadDeleted,
@@ -334,6 +345,9 @@ export default function LeadsKanban({
         employees={employees}
         customFieldDefs={customFieldDefs}
         isManager={isManager}
+        currentUserRole={currentUserRole}
+        todayCloserAssignments={todayCloserAssignments}
+        onCloserAssignmentsChanged={onCloserAssignmentsChanged}
         initialMode={modalMode}
         onLeadUpdated={(updated) => {
           setLeads((prev) =>

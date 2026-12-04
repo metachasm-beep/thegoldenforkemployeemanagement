@@ -12,11 +12,60 @@ import { postBotChannelFeed } from '@/app/chatActions';
 import {
   CLOSER_CONSTANTS,
   computeCloserBatchMetrics,
+  computeCloserDailyQuotaSummary,
   evaluateCloserEodSubmission,
   getDispositionMeta,
+  PRIMARY_MANAGER_EMAIL,
 } from '@/lib/closerEngine';
 import { toIstDateKey } from '@/lib/hiringMetrics';
 import { CloserLeadAssignmentRecord, Lead } from '@/types';
+
+/**
+ * Returns live per-Closer daily dispatch quota counts & today's active assignments
+ * so the COO / Manager Lead Modal can display a real-time quota counter and dispatch directly.
+ */
+export async function getCloserDailyQuotaSnapshot(batchDate?: string) {
+  await requireManagerOrCOO();
+
+  try {
+    const targetDate = batchDate || toIstDateKey(new Date());
+    const [closers, todayAssignmentsRaw] = await Promise.all([
+      prisma.employee.findMany({
+        where: { role: 'Closer' },
+        select: { id: true, name: true, email: true, role: true },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.closerLeadAssignment.findMany({
+        where: {
+          batchDate: targetDate,
+          isRecycled: false,
+        },
+        orderBy: { slotNumber: 'asc' },
+      }),
+    ]);
+
+    const assignments: CloserLeadAssignmentRecord[] = todayAssignmentsRaw.map((a) => ({
+      ...a,
+      assignedAt: a.assignedAt.toISOString(),
+      firstTouchedAt: a.firstTouchedAt ? a.firstTouchedAt.toISOString() : null,
+      lastWorkedAt: a.lastWorkedAt ? a.lastWorkedAt.toISOString() : null,
+      closedAt: a.closedAt ? a.closedAt.toISOString() : null,
+    }));
+
+    const summary = computeCloserDailyQuotaSummary(closers, assignments, targetDate);
+    return {
+      success: true,
+      summary,
+      assignments,
+    };
+  } catch (error: any) {
+    console.error('getCloserDailyQuotaSnapshot error:', error);
+    return {
+      success: false,
+      error: error.message || 'Failed to load Closer daily quota.',
+    };
+  }
+}
 
 /**
  * COO or Manager/Founder dispatches up to 10 fresh leads for a given IST date to a Closer.
@@ -140,13 +189,21 @@ export async function dispatchCloserLeads(params: {
     }
 
     const totalForDay = existingToday.length + createdIds.length;
+    const dispatchedLeadNames = leadsToAssign
+      .filter((l) => createdIds.includes(l.leadId))
+      .map((l) => l.name);
+
     await logAction('DISPATCH_CLOSER_LEADS', {
       closerId: closer.id,
       closerName: closer.name,
+      dispatchedById: user.employeeId,
+      dispatchedByName: user.name || user.email,
+      dispatchedByRole: user.role,
       batchDate,
       dispatchedCount: createdIds.length,
       totalForDay,
       leadIds: createdIds,
+      leadNames: dispatchedLeadNames,
     });
 
     await createNotification(
@@ -156,6 +213,29 @@ export async function dispatchCloserLeads(params: {
       } for ${batchDate} (${totalForDay}/${CLOSER_CONSTANTS.DAILY_LEAD_QUOTA} today).`,
       '/'
     );
+
+    // Notify Primary Manager (metachasm@gmail.com) whenever COO dispatches leads to a Closer
+    if (String(user.email || '').toLowerCase() !== PRIMARY_MANAGER_EMAIL) {
+      const primaryMgr = await prisma.employee.findFirst({
+        where: { email: { equals: PRIMARY_MANAGER_EMAIL, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      if (primaryMgr && primaryMgr.id !== user.employeeId) {
+        const previewNames =
+          dispatchedLeadNames.length <= 2
+            ? dispatchedLeadNames.join(', ')
+            : `${dispatchedLeadNames.slice(0, 2).join(', ')} +${dispatchedLeadNames.length - 2} more`;
+        await createNotification(
+          primaryMgr.id,
+          `👀 COO ${user.name || 'COO'} sent ${createdIds.length} lead${
+            createdIds.length === 1 ? '' : 's'
+          } (${previewNames}) to Closer ${closer.name} — Quota: ${totalForDay}/${
+            CLOSER_CONSTANTS.DAILY_LEAD_QUOTA
+          } (${batchDate}).`,
+          '/coo?tab=oversight'
+        );
+      }
+    }
 
     await postBotChannelFeed(
       '#closer-desk',
@@ -299,8 +379,13 @@ export async function updateCloserAssignment(params: {
     await logAction('UPDATE_CLOSER_ASSIGNMENT', {
       assignmentId: updated.id,
       leadId: updated.leadId,
+      leadName: lead?.name || null,
+      closerId: existing.closerId,
+      assignedById: existing.assignedById,
+      batchDate: existing.batchDate,
       disposition: updated.disposition,
       callAttempts: updated.callAttempts,
+      closerNotes: updated.closerNotes || '',
     });
 
     revalidatePath('/');
@@ -501,6 +586,9 @@ export async function reviewCloserDailyReport(params: {
       closerId: report.closerId,
       reportDate: report.reportDate,
       cooRating: report.cooRating,
+      cooFeedback: report.cooFeedback || '',
+      reviewerRole: user.role,
+      reviewerName: user.name || user.email,
     });
 
     await createNotification(
@@ -508,6 +596,28 @@ export async function reviewCloserDailyReport(params: {
       `✅ ${user.name || user.role} reviewed your EOD Report (${report.reportDate}) — Rating: ${report.cooRating}.`,
       '/'
     );
+
+    if (String(user.email || '').toLowerCase() !== PRIMARY_MANAGER_EMAIL) {
+      const [primaryMgr, closerEmp] = await Promise.all([
+        prisma.employee.findFirst({
+          where: { email: { equals: PRIMARY_MANAGER_EMAIL, mode: 'insensitive' } },
+          select: { id: true },
+        }),
+        prisma.employee.findUnique({
+          where: { id: report.closerId },
+          select: { name: true },
+        }),
+      ]);
+      if (primaryMgr && primaryMgr.id !== user.employeeId) {
+        await createNotification(
+          primaryMgr.id,
+          `👀 COO ${user.name || 'COO'} reviewed ${closerEmp?.name || 'Closer'}'s EOD Report (${
+            report.reportDate
+          }) — Rating: ${report.cooRating}.`,
+          '/coo?tab=oversight'
+        );
+      }
+    }
 
     revalidatePath('/');
     revalidatePath('/coo');
@@ -550,7 +660,9 @@ export async function recycleCloserAssignment(assignmentId: string) {
     await logAction('RECYCLE_CLOSER_LEAD', {
       assignmentId,
       leadId: existing.leadId,
+      leadName: lead?.name || null,
       closerId: existing.closerId,
+      batchDate: existing.batchDate,
     });
 
     revalidatePath('/');
@@ -592,6 +704,14 @@ export async function removeAssignmentFromBatch(assignmentId: string) {
         });
       }
     }
+
+    await logAction('REMOVE_CLOSER_ASSIGNMENT', {
+      assignmentId,
+      leadId: existing.leadId,
+      closerId: existing.closerId,
+      batchDate: existing.batchDate,
+      slotNumber: existing.slotNumber,
+    });
 
     revalidatePath('/');
     revalidatePath('/coo');

@@ -6,18 +6,28 @@ import { getEmployees } from '@/lib/db/employees';
 import { getLeads } from '@/lib/db/leads';
 import { prisma } from '@/lib/prisma';
 import { sweepIdleCooSessions } from '@/services/cooService';
+import { isPrimaryManager } from '@/lib/closerEngine';
+import { loadCooCloserOversightStreams } from '@/lib/db/closerOversight';
 import CooOperationsClient from '../components/CooOperationsClient';
 
 export const dynamic = 'force-dynamic';
 
-export default async function CooOperationsPage() {
+export default async function CooOperationsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const session = await getServerSession(authOptions);
   if (!session || !session.user) redirect('/login');
 
   const role = (session.user as any).role || 'Employee';
+  const email = (session.user as any).email || '';
   if (role !== 'Manager' && role !== 'COO') {
     redirect('/');
   }
+
+  const primaryManager = isPrimaryManager(role, email);
+  const { tab } = await searchParams;
 
   await sweepIdleCooSessions().catch(() => {});
 
@@ -56,12 +66,18 @@ export default async function CooOperationsPage() {
   const cooEmployee =
     employees.find(e => e.role === 'COO' || e.email.toLowerCase() === 'ankurotto@gmail.com') || null;
 
+  const oversightStreams = primaryManager
+    ? await loadCooCloserOversightStreams(employees)
+    : { cooCloserMessages: [], cooCloserAuditLogs: [] };
+
   return (
     <DashboardLayout role={role}>
       <div className="w-full min-w-0">
         <CooOperationsClient
           isFounder={role === 'Manager'}
+          isPrimaryManager={primaryManager}
           isCoo={role === 'COO'}
+          initialTab={tab}
           cooEmployee={cooEmployee}
           sessions={JSON.parse(JSON.stringify(sessions))}
           weeklyReports={JSON.parse(JSON.stringify(weeklyReports))}
@@ -69,6 +85,8 @@ export default async function CooOperationsPage() {
           deployments={JSON.parse(JSON.stringify(deployments))}
           closerAssignments={JSON.parse(JSON.stringify(closerAssignments))}
           closerDailyReports={JSON.parse(JSON.stringify(closerDailyReports))}
+          cooCloserMessages={oversightStreams.cooCloserMessages}
+          cooCloserAuditLogs={oversightStreams.cooCloserAuditLogs}
           leads={leads}
           employees={employees}
         />
