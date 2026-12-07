@@ -412,7 +412,7 @@ export default function CooOperationsClient({
       {/* NAVIGATION TABS */}
       <div className="flex flex-wrap gap-2 bg-white dark:bg-gray-900 p-2 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-800">
         {[
-          { id: 'timer', label: '1. Work-Time & 5-Pillar Tracker', icon: Clock },
+          { id: 'timer', label: '1. Work-Time & 6-Pillar Tracker', icon: Clock },
           { id: 'onboarding', label: '2. Venue Onboarding & 21-Day Trials', icon: Building2 },
           { id: 'field_qa', label: '3. Field Demo QA & Verification', icon: ShieldCheck },
           { id: 'weekly_reports', label: '4. Monday 10 AM Weekly Reports', icon: FileText },
@@ -451,8 +451,9 @@ export default function CooOperationsClient({
               In-House CRM Time Tracker
             </h2>
             <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
-              Log active operational hours across the 5 Contractual Pillars. Sessions automatically
-              verify user activity and auto-pause after 1 hour of inactivity.
+              Log active operational hours across the 6 Operational Pillars (including Closer lead
+              allocation &amp; monitoring). Sessions automatically verify user activity and
+              auto-pause after 1 hour of inactivity.
             </p>
 
             {activeSession ? (
@@ -541,7 +542,7 @@ export default function CooOperationsClient({
                   <input
                     name="taskTitle"
                     required
-                    placeholder="e.g., Angeethi House KDS & Menu AI Setup / Field Demo Audit"
+                    placeholder="e.g., Closer 10-Lead Allocation & EOD Audit / Angeethi House KDS Setup"
                     className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 p-2.5 text-xs md:text-sm"
                   />
                 </div>
@@ -568,10 +569,10 @@ export default function CooOperationsClient({
               </form>
             )}
 
-            {/* 5-PILLAR MANDATE REFERENCE */}
+            {/* 6-PILLAR MANDATE REFERENCE */}
             <div className="pt-4 border-t border-gray-100 dark:border-gray-800 space-y-2.5">
               <p className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                5 Operational Pillars
+                6 Operational Pillars
               </p>
               {COO_PILLARS.map((p) => {
                 const pillarMins = verifiedSessions

@@ -28,7 +28,7 @@ const STATUS_PRESETS = [
   { emoji: '📍', text: 'In Field Demo' },
   { emoji: '🏪', text: 'Venue Onboarding' },
   { emoji: '📞', text: 'Cold Calling' },
-  { emoji: '💻', text: '5-Pillar Deep Work' },
+  { emoji: '💻', text: '6-Pillar Deep Work' },
   { emoji: '🍽️', text: 'At Merchant Site' },
 ];
 

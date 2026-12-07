@@ -155,7 +155,7 @@ export async function startCooWorkSession(formData: FormData) {
           ...cf,
           chatStatus: {
             emoji: '💻',
-            text: `5-Pillar Session: ${pillarLabel}`,
+            text: `6-Pillar Session: ${pillarLabel}`,
             updatedAt: now.toISOString(),
           },
         },

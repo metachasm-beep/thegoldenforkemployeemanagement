@@ -15,7 +15,7 @@ export const GLOBAL_CHANNELS_POLICY: ChannelPolicyDef[] = [
   },
   {
     name: '#coo-governance',
-    description: 'Private Founder & COO operational command feed: 5-Pillar work sessions, Monday 10 AM reports, and revenue ledger.',
+    description: 'Private Founder & COO operational command feed: 6-Pillar work sessions, Monday 10 AM reports, and revenue ledger.',
     isReadOnly: false,
     isPrivateGovernance: true,
     roles: ['Manager', 'COO'],

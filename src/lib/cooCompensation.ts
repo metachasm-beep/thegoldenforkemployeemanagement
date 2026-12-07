@@ -17,7 +17,8 @@ export type CooPillarCode =
   | 'PILLAR_2_FIELD_GOV'
   | 'PILLAR_3_RETENTION'
   | 'PILLAR_4_B2B_DELIVERY'
-  | 'PILLAR_5_ALIGNMENT';
+  | 'PILLAR_5_ALIGNMENT'
+  | 'PILLAR_6_CLOSER_OPS';
 
 export const COO_PILLARS: {
   code: CooPillarCode;
@@ -65,6 +66,14 @@ export const COO_PILLARS: {
     sectionRef: 'Section 3.5',
     description:
       'Product-Operations technical feedback briefs for engineering and weekly commercial-operational pipeline sync across India, Europe, and North America.',
+  },
+  {
+    code: 'PILLAR_6_CLOSER_OPS',
+    shortLabel: 'Pillar 6: Closer Allocation & Monitoring',
+    fullTitle: 'Closer Lead Allocation, Performance Monitoring & EOD Governance',
+    sectionRef: 'Closer Operations',
+    description:
+      'Daily 10-lead Closer batch curation & dispatch, live Closer shift & quota monitoring, 9:00 PM IST EOD report reviews, coaching feedback, and unworked/unresponsive lead recycling.',
   },
 ];
 

@@ -286,7 +286,7 @@ export default async function Home() {
                 COO Governance, Closer Desk &amp; Revenue-Share Console ({COO_CONTRACT_CONSTANTS.EXECUTIVE_NAME})
               </h2>
               <p className="text-xs text-slate-300 max-w-2xl">
-                5-Pillar work-session monitoring, Closer 10-lead daily dispatch &amp; 9 PM IST EOD reviews, 21-day merchant trial conversions, and 18-month graded vesting ledger.
+                6-Pillar work-session monitoring, Closer 10-lead daily dispatch &amp; 9 PM IST EOD reviews, 21-day merchant trial conversions, and 18-month graded vesting ledger.
               </p>
             </div>
 

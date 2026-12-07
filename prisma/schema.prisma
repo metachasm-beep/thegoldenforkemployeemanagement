@@ -219,7 +219,7 @@ model PushSubscription {
 model CooWorkSession {
   id                String    @id @default(uuid())
   employeeId        String
-  pillar            String    // PILLAR_1_ONBOARDING..PILLAR_5_ALIGNMENT
+  pillar            String    // PILLAR_1_ONBOARDING..PILLAR_6_CLOSER_OPS
   taskTitle         String
   notes             String    @default("") @db.Text
   startedAt         DateTime  @default(now())

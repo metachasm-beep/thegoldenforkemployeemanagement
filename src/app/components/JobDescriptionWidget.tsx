@@ -201,7 +201,7 @@ export default function JobDescriptionWidget({ role }: { role: string }) {
         </p>
 
         <h4 className="font-semibold text-gray-800 dark:text-gray-200 mt-2">
-          5 Operational Pillars:
+          6 Operational Pillars:
         </h4>
         <ul className="list-disc pl-4 space-y-1">
           <li>
@@ -218,6 +218,10 @@ export default function JobDescriptionWidget({ role }: { role: string }) {
           </li>
           <li>
             <strong>Founder Alignment:</strong> Monday 10 AM IST report.
+          </li>
+          <li>
+            <strong>Closer Ops:</strong> Daily 10-lead allocation, performance monitoring &amp; 9 PM
+            IST EOD reviews.
           </li>
         </ul>
 
