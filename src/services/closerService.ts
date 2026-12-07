@@ -14,6 +14,7 @@ import {
   computeCloserBatchMetrics,
   computeCloserDailyQuotaSummary,
   evaluateCloserEodSubmission,
+  getCloserActivityMeta,
   getDispositionMeta,
   PRIMARY_MANAGER_EMAIL,
 } from '@/lib/closerEngine';
@@ -28,8 +29,9 @@ export async function getCloserDailyQuotaSnapshot(batchDate?: string) {
   await requireManagerOrCOO();
 
   try {
+    await sweepIdleCloserSessions();
     const targetDate = batchDate || toIstDateKey(new Date());
-    const [closers, todayAssignmentsRaw] = await Promise.all([
+    const [closers, todayAssignmentsRaw, todaySessionsRaw] = await Promise.all([
       prisma.employee.findMany({
         where: { role: 'Closer' },
         select: { id: true, name: true, email: true, role: true },
@@ -42,6 +44,12 @@ export async function getCloserDailyQuotaSnapshot(batchDate?: string) {
         },
         orderBy: { slotNumber: 'asc' },
       }),
+      prisma.closerWorkSession
+        .findMany({
+          where: { sessionDate: targetDate },
+          orderBy: { startedAt: 'desc' },
+        })
+        .catch(() => []),
     ]);
 
     const assignments: CloserLeadAssignmentRecord[] = todayAssignmentsRaw.map((a) => ({
@@ -52,11 +60,46 @@ export async function getCloserDailyQuotaSnapshot(batchDate?: string) {
       closedAt: a.closedAt ? a.closedAt.toISOString() : null,
     }));
 
+    const nowMs = Date.now();
+    const liveStatusByCloser: Record<
+      string,
+      { liveStatus: 'ACTIVE' | 'AUTO_PAUSED_IDLE' | 'OFFLINE'; todayHours: number; activeModeLabel?: string }
+    > = {};
+
+    for (const c of closers) {
+      const mySessions = todaySessionsRaw.filter((s) => s.employeeId === c.id);
+      const active = mySessions.find((s) => s.status === 'ACTIVE');
+      const latest = mySessions[0];
+      const liveStatus: 'ACTIVE' | 'AUTO_PAUSED_IDLE' | 'OFFLINE' = active
+        ? 'ACTIVE'
+        : latest?.status === 'AUTO_PAUSED_IDLE'
+        ? 'AUTO_PAUSED_IDLE'
+        : 'OFFLINE';
+
+      const todayMins = mySessions.reduce((sum, s) => {
+        if (s.status === 'ACTIVE') {
+          const el = Math.max(1, Math.round((nowMs - new Date(s.startedAt).getTime()) / 60000));
+          return sum + Math.max(s.durationMinutes || 0, el);
+        }
+        if (s.verifiedBySupervisor && (s.status === 'COMPLETED' || s.status === 'AUTO_PAUSED_IDLE')) {
+          return sum + Math.max(0, s.durationMinutes || 0);
+        }
+        return sum;
+      }, 0);
+
+      liveStatusByCloser[c.id] = {
+        liveStatus,
+        todayHours: Math.round((todayMins / 60) * 10) / 10,
+        activeModeLabel: active ? getCloserActivityMeta(active.activityType).shortLabel : undefined,
+      };
+    }
+
     const summary = computeCloserDailyQuotaSummary(closers, assignments, targetDate);
     return {
       success: true,
       summary,
       assignments,
+      liveStatusByCloser,
     };
   } catch (error: any) {
     console.error('getCloserDailyQuotaSnapshot error:', error);
@@ -470,6 +513,32 @@ export async function submitCloserDailyReport(params: {
 
     const metrics = computeCloserBatchMetrics(serializedAssignments, leadsMap);
 
+    // Sweep stale idle sessions and snapshot verified + active tracked minutes for reportDate
+    await sweepIdleCloserSessions(user.employeeId);
+    const daySessions = await prisma.closerWorkSession
+      .findMany({
+        where: { employeeId: user.employeeId, sessionDate: reportDate },
+      })
+      .catch(() => []);
+
+    const trackedMinutesToday = daySessions.reduce((sum, s) => {
+      const countable =
+        s.status === 'ACTIVE' ||
+        (s.verifiedBySupervisor &&
+          (s.status === 'COMPLETED' || s.status === 'AUTO_PAUSED_IDLE'));
+      if (!countable) return sum;
+      if (s.status === 'ACTIVE') {
+        const elapsed = Math.max(
+          1,
+          Math.round((now.getTime() - new Date(s.startedAt).getTime()) / 60000)
+        );
+        return sum + Math.max(s.durationMinutes || 0, elapsed);
+      }
+      return sum + Math.max(0, s.durationMinutes || 0);
+    }, 0);
+
+    const trackedHoursStr = (trackedMinutesToday / 60).toFixed(1);
+
     const report = await prisma.closerDailyReport.upsert({
       where: {
         closerId_reportDate: {
@@ -491,6 +560,7 @@ export async function submitCloserDailyReport(params: {
         closedWonCount: metrics.closedWonCount,
         lostCount: metrics.lostCount,
         netRevenueClosed: metrics.netRevenueClosed,
+        trackedMinutesToday,
         winsSummary: params.winsSummary.trim(),
         topObjections: params.topObjections.trim(),
         tomorrowHotClosures: params.tomorrowHotClosures.trim(),
@@ -512,6 +582,7 @@ export async function submitCloserDailyReport(params: {
         closedWonCount: metrics.closedWonCount,
         lostCount: metrics.lostCount,
         netRevenueClosed: metrics.netRevenueClosed,
+        trackedMinutesToday,
         winsSummary: params.winsSummary.trim(),
         topObjections: params.topObjections.trim(),
         tomorrowHotClosures: params.tomorrowHotClosures.trim(),
@@ -526,6 +597,7 @@ export async function submitCloserDailyReport(params: {
       workedCount: metrics.workedCount,
       unworkedCount: metrics.unworkedCount,
       assignedCount: metrics.assignedCount,
+      trackedMinutesToday,
     });
 
     const supervisors = await prisma.employee.findMany({
@@ -540,14 +612,14 @@ export async function submitCloserDailyReport(params: {
     for (const sup of supervisors) {
       await createNotification(
         sup.id,
-        `📝 Closer EOD Report (${reportDate}) by ${user.name || user.email}: ${metrics.workedCount}/${metrics.assignedCount} worked${unworkedFlag} • ${timingLabel}`,
+        `📝 Closer EOD Report (${reportDate}) by ${user.name || user.email}: ${metrics.workedCount}/${metrics.assignedCount} worked • ${trackedHoursStr}h/${CLOSER_CONSTANTS.DAILY_HOURS_TARGET}h logged${unworkedFlag} • ${timingLabel}`,
         '/coo'
       );
     }
 
     await postBotChannelFeed(
       '#closer-desk',
-      `📝 **[Closer EOD Report — ${reportDate}]** **${user.name || user.email}** submitted (${timingLabel})\n• Queue: \`${metrics.workedCount}/${metrics.assignedCount} worked\`${unworkedFlag}\n• Connected: \`${metrics.connectedCount}\` | Proposals: \`${metrics.proposalsSentCount}\` | Sent for Verification: \`${metrics.sentForVerificationCount}\` | Closed Won: \`${metrics.closedWonCount}\``
+      `📝 **[Closer EOD Report — ${reportDate}]** **${user.name || user.email}** submitted (${timingLabel})\n• Queue: \`${metrics.workedCount}/${metrics.assignedCount} worked\`${unworkedFlag} | Shift Time: \`${trackedHoursStr}h / ${CLOSER_CONSTANTS.DAILY_HOURS_TARGET}h\`\n• Connected: \`${metrics.connectedCount}\` | Proposals: \`${metrics.proposalsSentCount}\` | Sent for Verification: \`${metrics.sentForVerificationCount}\` | Closed Won: \`${metrics.closedWonCount}\``
     );
 
     revalidatePath('/');
@@ -718,5 +790,371 @@ export async function removeAssignmentFromBatch(assignmentId: string) {
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to remove lead from batch.' };
+  }
+}
+
+/* ============================================================================
+ * CLOSER SHIFT / ACTIVITY BLOCK TIME TRACKER (8h/day target, 1h standby)
+ * Strictly isolated from CooWorkSession / CooMonthlyLedger.
+ * ========================================================================== */
+
+export async function sweepIdleCloserSessions(employeeId?: string) {
+  try {
+    const activeSessions = await prisma.closerWorkSession.findMany({
+      where: {
+        status: 'ACTIVE',
+        ...(employeeId ? { employeeId } : {}),
+      },
+    });
+
+    const now = new Date();
+    const idleCapMs = CLOSER_CONSTANTS.IDLE_TIMEOUT_MS; // 1 hour
+
+    for (const s of activeSessions) {
+      const startedAtMs = new Date(s.startedAt).getTime();
+      const lastBeatMs = new Date(s.lastHeartbeatAt).getTime();
+      const sessionAgeMs = now.getTime() - startedAtMs;
+      const elapsedSinceHeartbeat = now.getTime() - lastBeatMs;
+
+      if (sessionAgeMs >= idleCapMs && elapsedSinceHeartbeat > idleCapMs) {
+        const cappedEnd = new Date(Math.min(now.getTime(), lastBeatMs + idleCapMs));
+        const durationMinutes = Math.max(
+          1,
+          Math.round((cappedEnd.getTime() - startedAtMs) / 60000)
+        );
+        await prisma.closerWorkSession.update({
+          where: { id: s.id },
+          data: {
+            status: 'AUTO_PAUSED_IDLE',
+            endedAt: cappedEnd,
+            durationMinutes,
+          },
+        });
+
+        const emp = await prisma.employee.findUnique({ where: { id: s.employeeId } });
+        if (emp) {
+          const cf = (emp.customFields as Record<string, any>) || {};
+          await prisma.employee
+            .update({
+              where: { id: s.employeeId },
+              data: { customFields: { ...cf, chatStatus: null } },
+            })
+            .catch(() => {});
+        }
+      }
+    }
+  } catch (e) {
+    console.error('Failed to sweep idle Closer sessions:', e);
+  }
+}
+
+/**
+ * Starts (or switches) a Closer's single shift / activity block timer.
+ * Automatically closes any currently running block cleanly and syncs live chatStatus + #closer-desk.
+ */
+export async function startCloserWorkSession(params: {
+  activityType: string;
+  taskTitle?: string;
+  notes?: string;
+  relatedLeadId?: string | null;
+}) {
+  const user = await getSessionUser();
+  if (!user || user.role !== 'Closer') {
+    return { success: false, error: 'Only Closers can start a Closer shift session.' };
+  }
+
+  try {
+    const employeeId = user.employeeId;
+    await sweepIdleCloserSessions(employeeId);
+
+    const now = new Date();
+    const sessionDate = toIstDateKey(now);
+    const activityMeta = getCloserActivityMeta(params.activityType);
+    const taskTitle = (params.taskTitle || '').trim() || activityMeta.label;
+    const notes = (params.notes || '').trim();
+    const relatedLeadId = params.relatedLeadId || null;
+
+    // Close any currently active block for this Closer cleanly before starting the new one
+    const existingActive = await prisma.closerWorkSession.findMany({
+      where: { employeeId, status: 'ACTIVE' },
+    });
+    for (const act of existingActive) {
+      const mins = Math.max(
+        1,
+        Math.round((now.getTime() - new Date(act.startedAt).getTime()) / 60000)
+      );
+      await prisma.closerWorkSession.update({
+        where: { id: act.id },
+        data: {
+          status: 'COMPLETED',
+          endedAt: now,
+          lastHeartbeatAt: now,
+          durationMinutes: mins,
+        },
+      });
+    }
+
+    const session = await prisma.closerWorkSession.create({
+      data: {
+        employeeId,
+        activityType: activityMeta.code,
+        taskTitle,
+        notes,
+        relatedLeadId,
+        sessionDate,
+        status: 'ACTIVE',
+        startedAt: now,
+        lastHeartbeatAt: now,
+        verifiedBySupervisor: true,
+      },
+    });
+
+    await logAction('CLOSER_START_SESSION', {
+      sessionId: session.id,
+      activityType: activityMeta.code,
+      taskTitle,
+      sessionDate,
+      relatedLeadId,
+    });
+
+    // Auto-sync live Closer status badge in /chat & /team
+    const emp = await prisma.employee.findUnique({ where: { id: employeeId } });
+    if (emp) {
+      const cf = (emp.customFields as Record<string, any>) || {};
+      await prisma.employee
+        .update({
+          where: { id: employeeId },
+          data: {
+            customFields: {
+              ...cf,
+              chatStatus: {
+                emoji: activityMeta.emoji,
+                text: `Closer Shift: ${activityMeta.shortLabel}`,
+                updatedAt: now.toISOString(),
+              },
+            },
+          },
+        })
+        .catch(() => {});
+    }
+
+    await postBotChannelFeed(
+      '#closer-desk',
+      `🟢 **[Closer Shift Active]** **${user.name || user.email}** clocked into **${activityMeta.emoji} ${activityMeta.label}**${
+        taskTitle !== activityMeta.label ? ` — *${taskTitle}*` : ''
+      }`
+    );
+
+    revalidatePath('/');
+    revalidatePath('/coo');
+    revalidatePath('/chat');
+    return { success: true, sessionId: session.id };
+  } catch (error: any) {
+    console.error('startCloserWorkSession error:', error);
+    return { success: false, error: error.message || 'Failed to start closing shift.' };
+  }
+}
+
+/**
+ * Stops an active Closer shift / activity block, logs duration, and clears live chatStatus.
+ */
+export async function stopCloserWorkSession(sessionId: string, closingNotes?: string) {
+  const user = await getSessionUser();
+  if (!user) throw new Error('Unauthorized');
+
+  try {
+    const existing = await prisma.closerWorkSession.findUnique({ where: { id: sessionId } });
+    if (!existing) return { success: false, error: 'Session not found.' };
+
+    const isSupervisor = user.role === 'Manager' || user.role === 'COO';
+    if (!isSupervisor && existing.employeeId !== user.employeeId) {
+      return { success: false, error: 'Forbidden.' };
+    }
+
+    const now = new Date();
+    const durationMinutes = Math.max(
+      1,
+      Math.round((now.getTime() - new Date(existing.startedAt).getTime()) / 60000)
+    );
+
+    const updated = await prisma.closerWorkSession.update({
+      where: { id: sessionId },
+      data: {
+        status: 'COMPLETED',
+        endedAt: now,
+        lastHeartbeatAt: now,
+        durationMinutes,
+        notes:
+          closingNotes !== undefined && closingNotes.trim() !== ''
+            ? closingNotes.trim()
+            : existing.notes,
+      },
+    });
+
+    await logAction('CLOSER_COMPLETE_SESSION', {
+      sessionId,
+      employeeId: existing.employeeId,
+      activityType: updated.activityType,
+      durationMinutes,
+      stoppedBy: user.email,
+    });
+
+    const emp = await prisma.employee.findUnique({ where: { id: existing.employeeId } });
+    if (emp) {
+      const cf = (emp.customFields as Record<string, any>) || {};
+      await prisma.employee
+        .update({
+          where: { id: existing.employeeId },
+          data: { customFields: { ...cf, chatStatus: null } },
+        })
+        .catch(() => {});
+    }
+
+    const activityMeta = getCloserActivityMeta(updated.activityType);
+    const hrsLabel =
+      durationMinutes >= 60
+        ? `${Math.floor(durationMinutes / 60)}h ${durationMinutes % 60}m`
+        : `${durationMinutes}m`;
+
+    await postBotChannelFeed(
+      '#closer-desk',
+      `⏹️ **[Closer Block Completed]** **${emp?.name || user.name || user.email}** logged **${hrsLabel}** on **${activityMeta.emoji} ${activityMeta.label}**${
+        updated.notes ? `\n> ${updated.notes}` : ''
+      }`
+    );
+
+    revalidatePath('/');
+    revalidatePath('/coo');
+    revalidatePath('/chat');
+    return { success: true, durationMinutes };
+  } catch (error: any) {
+    console.error('stopCloserWorkSession error:', error);
+    return { success: false, error: error.message || 'Failed to stop shift block.' };
+  }
+}
+
+/**
+ * Resumes an AUTO_PAUSED_IDLE Closer session into a fresh active block with the same mode & focus.
+ */
+export async function resumeCloserWorkSession(sessionId: string) {
+  const user = await getSessionUser();
+  if (!user || user.role !== 'Closer') {
+    return { success: false, error: 'Only Closers can resume their shift session.' };
+  }
+
+  try {
+    const paused = await prisma.closerWorkSession.findUnique({ where: { id: sessionId } });
+    if (!paused || paused.employeeId !== user.employeeId) {
+      return { success: false, error: 'Paused session not found.' };
+    }
+
+    return await startCloserWorkSession({
+      activityType: paused.activityType,
+      taskTitle: paused.taskTitle,
+      notes: paused.notes,
+      relatedLeadId: paused.relatedLeadId,
+    });
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Failed to resume session.' };
+  }
+}
+
+/**
+ * COO or Manager/Founder verifies or flags a Closer's tracked work session.
+ */
+export async function toggleVerifyCloserSession(sessionId: string, verified: boolean) {
+  const user = await requireManagerOrCOO();
+
+  try {
+    const existing = await prisma.closerWorkSession.findUnique({ where: { id: sessionId } });
+    if (!existing) return { success: false, error: 'Session not found.' };
+
+    await prisma.closerWorkSession.update({
+      where: { id: sessionId },
+      data: {
+        verifiedBySupervisor: verified,
+        reviewedById: user.employeeId,
+        status: verified
+          ? existing.status === 'FLAGGED_BY_SUPERVISOR'
+            ? 'COMPLETED'
+            : existing.status
+          : 'FLAGGED_BY_SUPERVISOR',
+      },
+    });
+
+    await logAction('CLOSER_VERIFY_SESSION', {
+      sessionId,
+      closerId: existing.employeeId,
+      verified,
+      reviewedBy: user.email,
+    });
+
+    revalidatePath('/coo');
+    revalidatePath('/');
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Failed to update session verification.' };
+  }
+}
+
+/**
+ * 1-Click "Ping COO / Manager for Backup" from the Closer's active timer bar.
+ * Sends instant bell notification + posts active deal context into #closer-desk.
+ */
+export async function requestCooBackup(params: {
+  message: string;
+  leadId?: string | null;
+}) {
+  const user = await getSessionUser();
+  if (!user || user.role !== 'Closer') {
+    return { success: false, error: 'Only Closers can request COO backup.' };
+  }
+
+  try {
+    const cleanMsg = (params.message || '').trim();
+    if (!cleanMsg) {
+      return { success: false, error: 'Please include a brief note on what backup you need.' };
+    }
+
+    const lead = params.leadId
+      ? await prisma.lead.findUnique({
+          where: { leadId: params.leadId },
+          select: { leadId: true, name: true, phone: true, status: true },
+        })
+      : null;
+
+    const supervisors = await prisma.employee.findMany({
+      where: { role: { in: ['COO', 'Manager'] } },
+      select: { id: true },
+    });
+
+    const leadSuffix = lead ? ` on ${lead.name}` : '';
+    for (const sup of supervisors) {
+      await createNotification(
+        sup.id,
+        `🆘 Closer ${user.name || user.email} requested COO backup${leadSuffix}: "${cleanMsg}"`,
+        '/coo?tab=closer_desk'
+      );
+    }
+
+    await postBotChannelFeed(
+      '#closer-desk',
+      `🆘 **[COO Backup Requested]** **${user.name || user.email}**${
+        lead ? ` regarding **${lead.name}** (${lead.status})` : ''
+      }:\n> ${cleanMsg}${lead ? `\n[LEAD:${lead.leadId}]` : ''}`
+    );
+
+    await logAction('CLOSER_BACKUP_PING', {
+      closerId: user.employeeId,
+      leadId: lead?.leadId || null,
+      leadName: lead?.name || null,
+      message: cleanMsg,
+    });
+
+    revalidatePath('/chat');
+    revalidatePath('/coo');
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Failed to send backup ping.' };
   }
 }

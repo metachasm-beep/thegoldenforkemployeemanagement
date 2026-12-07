@@ -128,6 +128,16 @@ export default function EditLeadModal({
   const [liveCloserAssignments, setLiveCloserAssignments] = useState<
     CloserLeadAssignmentRecord[]
   >(todayCloserAssignments || []);
+  const [closerLiveStatus, setCloserLiveStatus] = useState<
+    Record<
+      string,
+      {
+        liveStatus: 'ACTIVE' | 'AUTO_PAUSED_IDLE' | 'OFFLINE';
+        todayHours: number;
+        activeModeLabel?: string;
+      }
+    >
+  >({});
   const [selectedCloserId, setSelectedCloserId] = useState<string>(
     closers[0]?.id || ''
   );
@@ -159,6 +169,9 @@ export default function EditLeadModal({
         if (res.success && res.assignments) {
           setLiveCloserAssignments(res.assignments);
           onCloserAssignmentsChanged?.(res.assignments);
+        }
+        if (res.success && (res as any).liveStatusByCloser) {
+          setCloserLiveStatus((res as any).liveStatusByCloser);
         }
       })
       .catch(() => {})
@@ -683,11 +696,25 @@ export default function EditLeadModal({
                             onChange={(e) => setSelectedCloserId(e.target.value)}
                             className="w-full h-10 rounded-xl border border-white/20 bg-slate-900/90 px-3 text-xs font-bold text-white outline-none focus:border-amber-400"
                           >
-                            {quotaSummary.closers.map((c) => (
-                              <option key={c.closerId} value={c.closerId}>
-                                {c.closerName} ({c.dispatchedToday}/{c.quota} • {c.remaining} left)
-                              </option>
-                            ))}
+                            {quotaSummary.closers.map((c) => {
+                              const live = closerLiveStatus[c.closerId];
+                              const dot =
+                                live?.liveStatus === 'ACTIVE'
+                                  ? '🟢 '
+                                  : live?.liveStatus === 'AUTO_PAUSED_IDLE'
+                                  ? '🟡 '
+                                  : live
+                                  ? '⚫ '
+                                  : '';
+                              const hrs = live ? ` • ${live.todayHours.toFixed(1)}h/8h` : '';
+                              return (
+                                <option key={c.closerId} value={c.closerId}>
+                                  {dot}
+                                  {c.closerName} ({c.dispatchedToday}/{c.quota} • {c.remaining} left
+                                  {hrs})
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
 

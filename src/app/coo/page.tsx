@@ -6,6 +6,7 @@ import { getEmployees } from '@/lib/db/employees';
 import { getLeads } from '@/lib/db/leads';
 import { prisma } from '@/lib/prisma';
 import { sweepIdleCooSessions } from '@/services/cooService';
+import { sweepIdleCloserSessions } from '@/services/closerService';
 import { isPrimaryManager } from '@/lib/closerEngine';
 import { loadCooCloserOversightStreams } from '@/lib/db/closerOversight';
 import CooOperationsClient from '../components/CooOperationsClient';
@@ -29,7 +30,10 @@ export default async function CooOperationsPage({
   const primaryManager = isPrimaryManager(role, email);
   const { tab } = await searchParams;
 
-  await sweepIdleCooSessions().catch(() => {});
+  await Promise.all([
+    sweepIdleCooSessions().catch(() => {}),
+    sweepIdleCloserSessions().catch(() => {}),
+  ]);
 
   const [
     employees,
@@ -40,6 +44,7 @@ export default async function CooOperationsPage({
     deployments,
     closerAssignments,
     closerDailyReports,
+    closerWorkSessions,
   ] = await Promise.all([
     getEmployees(),
     getLeads(),
@@ -60,6 +65,9 @@ export default async function CooOperationsPage({
       .catch(() => []),
     prisma.closerDailyReport
       .findMany({ orderBy: { reportDate: 'desc' }, take: 120 })
+      .catch(() => []),
+    prisma.closerWorkSession
+      .findMany({ orderBy: { startedAt: 'desc' }, take: 300 })
       .catch(() => []),
   ]);
 
@@ -85,6 +93,7 @@ export default async function CooOperationsPage({
           deployments={JSON.parse(JSON.stringify(deployments))}
           closerAssignments={JSON.parse(JSON.stringify(closerAssignments))}
           closerDailyReports={JSON.parse(JSON.stringify(closerDailyReports))}
+          closerWorkSessions={JSON.parse(JSON.stringify(closerWorkSessions))}
           cooCloserMessages={oversightStreams.cooCloserMessages}
           cooCloserAuditLogs={oversightStreams.cooCloserAuditLogs}
           leads={leads}

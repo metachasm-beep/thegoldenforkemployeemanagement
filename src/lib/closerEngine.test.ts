@@ -3,6 +3,8 @@ import {
   CLOSER_CONSTANTS,
   computeCloserBatchMetrics,
   computeCloserDailyQuotaSummary,
+  computeCloserPerformanceScorecard,
+  computeCloserTimeSummary,
   computeCooCloserOversightSummary,
   evaluateCloserEodSubmission,
   isPrimaryManager,
@@ -13,6 +15,7 @@ import { generateSalaryReport } from './payroll';
 import {
   CloserDailyReportRecord,
   CloserLeadAssignmentRecord,
+  CloserWorkSessionRecord,
   Employee,
   Lead,
 } from '@/types';
@@ -412,5 +415,91 @@ describe('Closer Engine (Probation ₹30k -> ₹60k + 10% Incentive, 9 PM IST EO
     expect(summary.jointNetRevenueInr).toBe(34999);
     expect(summary.coachingLoop[0].reviewerName).toBe('Ankur Otto');
     expect(summary.coachingLoop[0].reviewLagHours).toBe(2);
+  });
+
+  it('tracks 8h/day active shift hours, 1h standby constants, output/hr efficiency, and shift-aware speed-to-lead', () => {
+    expect(CLOSER_CONSTANTS.DAILY_HOURS_TARGET).toBe(8);
+    expect(CLOSER_CONSTANTS.IDLE_TIMEOUT_MINUTES).toBe(60);
+
+    // Reference time: 2026-12-07 14:30 IST (= 09:00 UTC)
+    const now = new Date('2026-12-07T09:00:00.000Z');
+    const sessions: CloserWorkSessionRecord[] = [
+      {
+        id: 's1',
+        employeeId: 'closer-1',
+        activityType: 'DAILY_QUEUE_CALLING',
+        taskTitle: 'Morning Call Block',
+        notes: '',
+        sessionDate: '2026-12-07',
+        // Started at 10:00 IST (04:30 UTC), completed at 12:00 IST (120 mins)
+        startedAt: '2026-12-07T04:30:00.000Z',
+        lastHeartbeatAt: '2026-12-07T06:30:00.000Z',
+        endedAt: '2026-12-07T06:30:00.000Z',
+        durationMinutes: 120,
+        status: 'COMPLETED',
+        verifiedBySupervisor: true,
+      },
+      {
+        id: 's2',
+        employeeId: 'closer-1',
+        activityType: 'PROPOSAL_NEGOTIATION',
+        taskTitle: 'Afternoon Closing Block',
+        notes: '',
+        sessionDate: '2026-12-07',
+        // Started at 12:30 IST (07:00 UTC), still ACTIVE at 14:30 IST (120 mins elapsed)
+        startedAt: '2026-12-07T07:00:00.000Z',
+        lastHeartbeatAt: '2026-12-07T08:59:00.000Z',
+        endedAt: null,
+        durationMinutes: 119,
+        status: 'ACTIVE',
+        verifiedBySupervisor: true,
+      },
+    ];
+
+    const summary = computeCloserTimeSummary('closer-1', sessions, now);
+    expect(summary.liveStatus).toBe('ACTIVE');
+    expect(summary.todayMinutes).toBe(240); // 4 hours out of 8h/day target
+    expect(summary.todayHours).toBe(4);
+    expect(summary.todayProgressPct).toBe(50);
+
+    // COO dispatched lead at 08:30 IST (03:00 UTC) BEFORE Closer's 10:00 IST shift started;
+    // Closer touched it at 10:15 IST (04:45 UTC) -> shift-aware speed-to-lead should be 15 mins (not 105 mins!)
+    const leads = [
+      makeLead({ leadId: 'l1', closerId: 'closer-1', date: '2026-12-07', status: 'Proposal Sent' }),
+      makeLead({ leadId: 'l2', closerId: 'closer-1', date: '2026-12-07', status: 'Lead Captured' }),
+    ];
+    const assignments: CloserLeadAssignmentRecord[] = [
+      makeAssignment({
+        id: 'a1',
+        leadId: 'l1',
+        batchDate: '2026-12-07',
+        disposition: 'PROPOSAL_SENT',
+        assignedAt: '2026-12-07T03:00:00.000Z',
+        firstTouchedAt: '2026-12-07T04:45:00.000Z',
+      }),
+      makeAssignment({
+        id: 'a2',
+        leadId: 'l2',
+        batchDate: '2026-12-07',
+        disposition: 'CONNECTED',
+        assignedAt: '2026-12-07T03:00:00.000Z',
+        firstTouchedAt: '2026-12-07T05:00:00.000Z',
+      }),
+    ];
+
+    const card = computeCloserPerformanceScorecard(
+      'closer-1',
+      assignments,
+      [],
+      leads,
+      now,
+      10,
+      sessions
+    );
+    expect(card.liveStatus).toBe('ACTIVE');
+    expect(card.todayHours).toBe(4);
+    expect(card.dailyHoursTarget).toBe(8);
+    expect(card.leadsWorkedPerActiveHour).toBe(0.5); // 2 worked / 4h
+    expect(card.avgTimeToFirstTouchMins).toBe(23); // avg(15m, 30m) = 22.5 -> 23m
   });
 });

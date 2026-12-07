@@ -19,16 +19,21 @@ import {
   Phone,
   Target,
   UserPlus,
+  PauseCircle,
+  ShieldCheck,
+  Flag,
 } from 'lucide-react';
 import {
   CloserDailyReportRecord,
   CloserLeadAssignmentRecord,
+  CloserWorkSessionRecord,
   Employee,
   Lead,
 } from '@/types';
 import {
   CLOSER_CONSTANTS,
   computeCloserPerformanceScorecard,
+  getCloserActivityMeta,
   getDispositionMeta,
   selectSmartFillLeads,
 } from '@/lib/closerEngine';
@@ -39,6 +44,7 @@ import {
   recycleCloserAssignment,
   removeAssignmentFromBatch,
   reviewCloserDailyReport,
+  toggleVerifyCloserSession,
 } from '@/services/closerService';
 
 type Props = {
@@ -46,6 +52,7 @@ type Props = {
   leads: Lead[];
   assignments: CloserLeadAssignmentRecord[];
   dailyReports: CloserDailyReportRecord[];
+  workSessions?: CloserWorkSessionRecord[];
   isFounder: boolean;
   isCoo: boolean;
 };
@@ -55,6 +62,7 @@ export default function CooCloserDeskTab({
   leads,
   assignments,
   dailyReports,
+  workSessions = [],
   isFounder,
 }: Props) {
   const router = useRouter();
@@ -160,7 +168,7 @@ export default function CooCloserDeskTab({
     empMap,
   ]);
 
-  // Scorecards per Closer
+  // Scorecards per Closer (now including live shift time tracker & 8h/day target)
   const scorecards = useMemo(() => {
     const now = new Date();
     return closers.map((c) => ({
@@ -171,10 +179,17 @@ export default function CooCloserDeskTab({
         dailyReports,
         leads,
         now,
-        c.commissionRate || CLOSER_CONSTANTS.INCENTIVE_PERCENT
+        c.commissionRate || CLOSER_CONSTANTS.INCENTIVE_PERCENT,
+        workSessions
       ),
     }));
-  }, [closers, assignments, dailyReports, leads]);
+  }, [closers, assignments, dailyReports, leads, workSessions]);
+
+  const scorecardByCloserId = useMemo(
+    () => new Map(scorecards.map((s) => [s.closer.id, s.card])),
+    [scorecards]
+  );
+  const activeCloserCard = scorecardByCloserId.get(activeCloserId) || null;
 
   // Pending EOD reviews count
   const pendingReviewsCount = useMemo(
@@ -360,63 +375,123 @@ export default function CooCloserDeskTab({
       {/* SUB-TAB 1: DAILY 10-LEAD DISPATCHER */}
       {subTab === 'dispatch' && (
         <div className="space-y-5">
-          {/* Closer & Date Picker Bar */}
-          <div className="bg-white dark:bg-gray-900 p-5 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
-                  Target Closer
-                </label>
-                <select
-                  value={activeCloserId}
-                  onChange={(e) => {
-                    setSelectedCloserId(e.target.value);
-                    setSelectedLeadIds([]);
-                  }}
-                  className="rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm font-bold text-gray-900 dark:text-white outline-none focus:border-indigo-500"
-                >
-                  {closers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.email})
-                    </option>
-                  ))}
-                </select>
+          {/* Closer & Date Picker Bar with Informational Live Status Badges */}
+          <div className="bg-white dark:bg-gray-900 p-5 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                    Target Closer
+                  </label>
+                  <select
+                    value={activeCloserId}
+                    onChange={(e) => {
+                      setSelectedCloserId(e.target.value);
+                      setSelectedLeadIds([]);
+                    }}
+                    className="rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm font-bold text-gray-900 dark:text-white outline-none focus:border-indigo-500"
+                  >
+                    {closers.map((c) => {
+                      const sc = scorecardByCloserId.get(c.id);
+                      const statusTag =
+                        sc?.liveStatus === 'ACTIVE'
+                          ? '🟢 Active'
+                          : sc?.liveStatus === 'AUTO_PAUSED_IDLE'
+                          ? '🟡 Idle'
+                          : '⚫ Offline';
+                      const hrsTag = sc ? ` • ${sc.todayHours.toFixed(1)}h/8h` : '';
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {statusTag} — {c.name} ({c.email}
+                          {hrsTag})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                    Batch Date (IST)
+                  </label>
+                  <input
+                    type="date"
+                    value={batchDate}
+                    onChange={(e) => {
+                      setBatchDate(e.target.value);
+                      setSelectedLeadIds([]);
+                    }}
+                    className="rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm font-mono font-semibold text-gray-900 dark:text-white outline-none focus:border-indigo-500"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
-                  Batch Date (IST)
-                </label>
-                <input
-                  type="date"
-                  value={batchDate}
-                  onChange={(e) => {
-                    setBatchDate(e.target.value);
-                    setSelectedLeadIds([]);
-                  }}
-                  className="rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm font-mono font-semibold text-gray-900 dark:text-white outline-none focus:border-indigo-500"
-                />
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="px-4 py-2 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-center">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    Dispatched for {batchDate}
+                  </p>
+                  <p className="text-xl font-black text-indigo-900 dark:text-white tabular-nums">
+                    {currentBatch.length} / {CLOSER_CONSTANTS.DAILY_LEAD_QUOTA}
+                  </p>
+                </div>
+                <div className="px-4 py-2 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-center">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                    Remaining Slots
+                  </p>
+                  <p className="text-xl font-black text-amber-800 dark:text-amber-300 tabular-nums">
+                    {remainingSlots}
+                  </p>
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="px-4 py-2 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-center">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                  Dispatched for {batchDate}
-                </p>
-                <p className="text-xl font-black text-indigo-900 dark:text-white tabular-nums">
-                  {currentBatch.length} / {CLOSER_CONSTANTS.DAILY_LEAD_QUOTA}
-                </p>
+            {/* Informational Live Online & Capacity Status Strip (never blocks dispatch) */}
+            {activeCloserCard && activeCloser && (
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/60 border border-gray-200/80 dark:border-gray-700/60 text-xs">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  {activeCloserCard.liveStatus === 'ACTIVE' ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 animate-pulse">
+                      ● Online &amp; Clocked In
+                    </span>
+                  ) : activeCloserCard.liveStatus === 'AUTO_PAUSED_IDLE' ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                      <PauseCircle size={12} /> Auto-Paused (1h Idle)
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gray-200/80 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
+                      Not Clocked In Yet Today
+                    </span>
+                  )}
+
+                  {activeCloserCard.liveStatus === 'ACTIVE' && activeCloserCard.activeActivityType && (
+                    <span className="text-gray-700 dark:text-gray-200 font-semibold">
+                      {getCloserActivityMeta(activeCloserCard.activeActivityType).emoji}{' '}
+                      {getCloserActivityMeta(activeCloserCard.activeActivityType).label} (
+                      {activeCloserCard.activeElapsedMins}m block)
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-600 dark:text-gray-300 tabular-nums">
+                  <span>
+                    Shift Today:{' '}
+                    <strong className="text-indigo-700 dark:text-indigo-300">
+                      {activeCloserCard.todayHours.toFixed(1)}h / {activeCloserCard.dailyHoursTarget}h
+                    </strong>
+                  </span>
+                  <span>
+                    Carry-Over Load:{' '}
+                    <strong className="text-sky-700 dark:text-sky-300">
+                      {activeCloserCard.carryOverActiveCount} active
+                    </strong>
+                  </span>
+                  <span className="text-[10px] text-gray-400 italic">
+                    (Informational — dispatch allowed anytime)
+                  </span>
+                </div>
               </div>
-              <div className="px-4 py-2 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-center">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                  Remaining Slots
-                </p>
-                <p className="text-xl font-black text-amber-800 dark:text-amber-300 tabular-nums">
-                  {remainingSlots}
-                </p>
-              </div>
-            </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -708,7 +783,7 @@ export default function CooCloserDeskTab({
 
       {/* SUB-TAB 2: CLOSER PERFORMANCE MONITOR */}
       {subTab === 'performance' && (
-        <div className="space-y-4">
+        <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {scorecards.map(({ closer, card }) => (
               <div
@@ -717,13 +792,27 @@ export default function CooCloserDeskTab({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-lg font-bold text-gray-900 dark:text-white">
                         {closer.name}
                       </h3>
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                        Closer
-                      </span>
+                      {card.liveStatus === 'ACTIVE' ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 animate-pulse">
+                          ● LIVE •{' '}
+                          {card.activeActivityType
+                            ? getCloserActivityMeta(card.activeActivityType).shortLabel
+                            : 'Active'}{' '}
+                          ({card.activeElapsedMins}m)
+                        </span>
+                      ) : card.liveStatus === 'AUTO_PAUSED_IDLE' ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          <PauseCircle size={11} /> Idle (1h Auto-Paused)
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500">
+                          Offline
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-gray-500">{closer.email}</p>
                   </div>
@@ -745,62 +834,88 @@ export default function CooCloserDeskTab({
                   </div>
                 </div>
 
-                {/* Today Progress Bar */}
-                <div>
-                  <div className="flex justify-between text-xs font-semibold mb-1">
-                    <span className="text-gray-600 dark:text-gray-300">
-                      Today&apos;s Daily Queue ({todayIST})
-                    </span>
-                    <span className="tabular-nums font-bold text-indigo-600 dark:text-indigo-400">
-                      {card.todayWorked} / {card.todayAssigned} worked • {card.carryOverActiveCount}{' '}
-                      carry-over
-                    </span>
+                {/* Today's Shift Hours (8h/day target) + Daily Queue Progress Bars */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1">
+                      <span className="text-gray-600 dark:text-gray-300">
+                        Shift Hours (8h/day)
+                      </span>
+                      <span className="tabular-nums font-bold text-sky-700 dark:text-sky-400">
+                        {card.todayHours.toFixed(1)}h / {card.dailyHoursTarget}h (
+                        {card.dailyHoursProgressPct}%)
+                      </span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-gray-200 dark:bg-gray-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          card.todayHours >= card.dailyHoursTarget
+                            ? 'bg-emerald-500'
+                            : 'bg-sky-500'
+                        }`}
+                        style={{ width: `${card.dailyHoursProgressPct}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2.5 rounded-full bg-gray-200 dark:bg-gray-800 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        card.todayAssigned > 0 && card.todayWorked >= card.todayAssigned
-                          ? 'bg-emerald-500'
-                          : 'bg-indigo-600'
-                      }`}
-                      style={{
-                        width: `${
-                          card.todayAssigned > 0
-                            ? Math.min(100, Math.round((card.todayWorked / card.todayAssigned) * 100))
-                            : 0
-                        }%`,
-                      }}
-                    />
+
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1">
+                      <span className="text-gray-600 dark:text-gray-300">
+                        Daily Queue ({todayIST})
+                      </span>
+                      <span className="tabular-nums font-bold text-indigo-600 dark:text-indigo-400">
+                        {card.todayWorked}/{card.todayAssigned} • {card.carryOverActiveCount} c/o
+                      </span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-gray-200 dark:bg-gray-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          card.todayAssigned > 0 && card.todayWorked >= card.todayAssigned
+                            ? 'bg-emerald-500'
+                            : 'bg-indigo-600'
+                        }`}
+                        style={{
+                          width: `${
+                            card.todayAssigned > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round((card.todayWorked / card.todayAssigned) * 100)
+                                )
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* Monthly Metrics Grid */}
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/70">
+                {/* Monthly Metrics Grid (with Worked / Active Hr & Month Hours) */}
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 text-center text-xs">
+                  <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/70">
                     <p className="text-[10px] text-gray-500">Touch %</p>
                     <p className="font-black text-gray-900 dark:text-white tabular-nums mt-0.5">
                       {card.touchCompletionRatePct}%
                     </p>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/70">
+                  <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/70">
                     <p className="text-[10px] text-gray-500">Connect %</p>
                     <p className="font-black text-sky-600 dark:text-sky-400 tabular-nums mt-0.5">
                       {card.connectRatePct}%
                     </p>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/70">
+                  <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/70">
                     <p className="text-[10px] text-gray-500">Close %</p>
                     <p className="font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
                       {card.closeRatePct}%
                     </p>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/70">
+                  <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/70">
                     <p className="text-[10px] text-gray-500">Won (Mo)</p>
                     <p className="font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-0.5">
                       {card.monthClosedWon}
                     </p>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/70">
+                  <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/70">
                     <p className="text-[10px] text-gray-500">1st Touch</p>
                     <p className="font-black text-gray-900 dark:text-white tabular-nums mt-0.5">
                       {card.avgTimeToFirstTouchMins !== null
@@ -808,8 +923,22 @@ export default function CooCloserDeskTab({
                         : '—'}
                     </p>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/70">
-                    <p className="text-[10px] text-gray-500">EOD On-Time</p>
+                  <div className="p-2 rounded-xl bg-sky-50 dark:bg-sky-950/40">
+                    <p className="text-[10px] text-sky-700 dark:text-sky-300">Worked/Hr</p>
+                    <p className="font-black text-sky-700 dark:text-sky-300 tabular-nums mt-0.5">
+                      {card.leadsWorkedPerActiveHour !== null
+                        ? card.leadsWorkedPerActiveHour.toFixed(1)
+                        : '—'}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/70">
+                    <p className="text-[10px] text-gray-500">Mo Hrs</p>
+                    <p className="font-black text-gray-900 dark:text-white tabular-nums mt-0.5">
+                      {card.monthHours.toFixed(1)}h
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/70">
+                    <p className="text-[10px] text-gray-500">EOD</p>
                     <p className="font-black text-indigo-600 dark:text-indigo-400 tabular-nums mt-0.5">
                       {card.eodOnTimeCount}/{card.eodTotalReports}
                     </p>
@@ -829,6 +958,132 @@ export default function CooCloserDeskTab({
                 </div>
               </div>
             ))}
+          </div>
+
+          {/* Closer Shift Time-Tracker Audit Log */}
+          <div className="bg-white dark:bg-gray-900 p-5 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                  <Clock size={18} className="text-indigo-500" />
+                  Closer Shift Time-Tracker Audit Log
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Every tracked Closer shift block (8h/day target • 1h idle standby). Verify or flag
+                  anomalies directly.
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold px-3 py-1 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+                Showing {Math.min(workSessions.length, 40)} latest blocks
+              </span>
+            </div>
+
+            {workSessions.length === 0 ? (
+              <p className="text-xs text-gray-400 italic text-center py-6">
+                No Closer shift sessions logged yet. Sessions appear here as soon as a Closer clicks
+                &ldquo;Start Closing Shift&rdquo;.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-gray-200 dark:border-gray-800 text-gray-500 uppercase text-[10px]">
+                      <th className="py-2.5 px-2">Date / Start (IST)</th>
+                      <th className="py-2.5 px-2">Closer</th>
+                      <th className="py-2.5 px-2">Activity Block</th>
+                      <th className="py-2.5 px-2">Duration</th>
+                      <th className="py-2.5 px-2">Status</th>
+                      <th className="py-2.5 px-2 text-right">Audit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                    {workSessions.slice(0, 40).map((s) => {
+                      const emp = empMap.get(s.employeeId);
+                      const meta = getCloserActivityMeta(s.activityType);
+                      const mins = s.durationMinutes || 0;
+                      const durStr =
+                        mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+                      return (
+                        <tr key={s.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/30">
+                          <td className="py-2.5 px-2 font-mono text-[11px] whitespace-nowrap">
+                            {s.sessionDate}{' '}
+                            {new Date(s.startedAt).toLocaleTimeString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </td>
+                          <td className="py-2.5 px-2 font-bold text-gray-900 dark:text-white whitespace-nowrap">
+                            {emp?.name || 'Closer'}
+                          </td>
+                          <td className="py-2.5 px-2">
+                            <p className="font-semibold text-gray-800 dark:text-gray-200">
+                              {meta.emoji} {s.taskTitle || meta.label}
+                            </p>
+                            {s.notes && (
+                              <p className="text-[11px] text-gray-500 line-clamp-1">{s.notes}</p>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-2 font-mono font-bold tabular-nums whitespace-nowrap">
+                            {durStr}
+                          </td>
+                          <td className="py-2.5 px-2 whitespace-nowrap">
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                s.status === 'ACTIVE'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : s.status === 'AUTO_PAUSED_IDLE'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : s.status === 'FLAGGED_BY_SUPERVISOR'
+                                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                  : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                              }`}
+                            >
+                              {s.status.replace(/_/g, ' ')}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {s.verifiedBySupervisor ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await toggleVerifyCloserSession(s.id, false);
+                                  if (res.success) {
+                                    toast.warning('Closer shift block flagged.');
+                                    router.refresh();
+                                  } else {
+                                    toast.error(res.error || 'Failed');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-rose-100 hover:text-rose-700 text-gray-600 dark:text-gray-300 text-[11px] font-semibold transition-colors"
+                              >
+                                <Flag size={11} /> Flag
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await toggleVerifyCloserSession(s.id, true);
+                                  if (res.success) {
+                                    toast.success('Closer shift block verified.');
+                                    router.refresh();
+                                  } else {
+                                    toast.error(res.error || 'Failed');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold transition-colors"
+                              >
+                                <ShieldCheck size={11} /> Verify
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -951,8 +1206,8 @@ export default function CooCloserDeskTab({
                       </span>
                     </div>
 
-                    {/* System-Verified CRM Counts */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-center text-xs">
+                    {/* System-Verified CRM Counts (with Tracked Shift Hours vs 8h Target) */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-center text-xs">
                       <div className="p-2 rounded-xl bg-gray-50 dark:bg-gray-800/60">
                         <p className="text-[10px] text-gray-500">Assigned</p>
                         <p className="font-black tabular-nums">{r.assignedCount}</p>
@@ -985,6 +1240,20 @@ export default function CooCloserDeskTab({
                           }`}
                         >
                           {r.unworkedCount}
+                        </p>
+                      </div>
+                      <div
+                        className={`p-2 rounded-xl ${
+                          (r.trackedMinutesToday || 0) < 360 && r.unworkedCount > 0
+                            ? 'bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800'
+                            : 'bg-sky-50 dark:bg-sky-950/40'
+                        }`}
+                      >
+                        <p className="text-[10px] text-sky-700 dark:text-sky-300 font-bold">
+                          Shift Hrs
+                        </p>
+                        <p className="font-black text-sky-800 dark:text-sky-200 tabular-nums">
+                          {((r.trackedMinutesToday || 0) / 60).toFixed(1)}h/8h
                         </p>
                       </div>
                       <div className="p-2 rounded-xl bg-sky-50 dark:bg-sky-950/40">

@@ -58,6 +58,7 @@ type Props = {
   deployments: any[];
   closerAssignments?: any[];
   closerDailyReports?: any[];
+  closerWorkSessions?: any[];
   cooCloserMessages?: CooCloserChatMessageRecord[];
   cooCloserAuditLogs?: any[];
   leads: any[];
@@ -86,6 +87,7 @@ export default function CooOperationsClient({
   deployments,
   closerAssignments = [],
   closerDailyReports = [],
+  closerWorkSessions = [],
   cooCloserMessages = [],
   cooCloserAuditLogs = [],
   leads,
@@ -1634,6 +1636,7 @@ export default function CooOperationsClient({
           leads={leads}
           assignments={closerAssignments}
           dailyReports={closerDailyReports}
+          workSessions={closerWorkSessions}
           isFounder={isFounder}
           isCoo={isCoo}
         />

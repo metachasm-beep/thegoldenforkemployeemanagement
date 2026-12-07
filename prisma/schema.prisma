@@ -328,6 +328,7 @@ model CloserDailyReport {
   closedWonCount           Int       @default(0)
   lostCount                Int       @default(0)
   netRevenueClosed         Float     @default(0)
+  trackedMinutesToday      Int       @default(0)
   winsSummary              String    @default("") @db.Text
   topObjections            String    @default("") @db.Text
   tomorrowHotClosures      String    @default("") @db.Text
@@ -340,4 +341,24 @@ model CloserDailyReport {
 
   @@unique([closerId, reportDate])
   @@index([reportDate])
+}
+
+model CloserWorkSession {
+  id                   String    @id @default(uuid())
+  employeeId           String
+  activityType         String    @default("DAILY_QUEUE_CALLING") // DAILY_QUEUE_CALLING, CARRYOVER_FOLLOWUP, CLOSING_DEMO, PROPOSAL_NEGOTIATION, EOD_COACHING
+  taskTitle            String    @default("Daily Closing Shift")
+  notes                String    @default("") @db.Text
+  relatedLeadId        String?
+  sessionDate          String    // YYYY-MM-DD in IST
+  startedAt            DateTime  @default(now())
+  lastHeartbeatAt      DateTime  @default(now())
+  endedAt              DateTime?
+  durationMinutes      Int       @default(0)
+  status               String    @default("ACTIVE") // ACTIVE, COMPLETED, AUTO_PAUSED_IDLE, FLAGGED_BY_SUPERVISOR
+  verifiedBySupervisor Boolean   @default(true)
+  reviewedById         String?
+
+  @@index([employeeId, sessionDate])
+  @@index([status])
 }

@@ -1,8 +1,10 @@
 import {
   AuditLog,
+  CloserActivityType,
   CloserDailyReportRecord,
   CloserDisposition,
   CloserLeadAssignmentRecord,
+  CloserWorkSessionRecord,
   Employee,
   Lead,
 } from '@/types';
@@ -23,6 +25,10 @@ export function isPrimaryManager(
 
 export const CLOSER_CONSTANTS = {
   DAILY_LEAD_QUOTA: 10,
+  DAILY_HOURS_TARGET: 8, // 8h/day active shift target
+  DAILY_MINUTES_TARGET: 480,
+  IDLE_TIMEOUT_MINUTES: 60, // 1 hour auto-idle standby
+  IDLE_TIMEOUT_MS: 60 * 60 * 1000,
   PROBATION_DURATION_MONTHS: 2,
   PROBATION_SALARY_INR: 30000,
   POST_PROBATION_SALARY_INR: 60000,
@@ -32,6 +38,58 @@ export const CLOSER_CONSTANTS = {
   EOD_DEADLINE_MINUTE_IST: 0,
   EOD_DEADLINE_LABEL: '9:00 PM IST',
 } as const;
+
+export type CloserActivityModeMeta = {
+  code: CloserActivityType;
+  label: string;
+  shortLabel: string;
+  emoji: string;
+  description: string;
+};
+
+export const CLOSER_ACTIVITY_MODES: CloserActivityModeMeta[] = [
+  {
+    code: 'DAILY_QUEUE_CALLING',
+    label: 'Daily 10-Lead Calling',
+    shortLabel: 'Daily Queue',
+    emoji: '🎯',
+    description: 'Outbound calls & qualification on today’s 10 COO-dispatched leads',
+  },
+  {
+    code: 'CARRYOVER_FOLLOWUP',
+    label: 'Carry-Over Follow-Ups',
+    shortLabel: 'Follow-Ups',
+    emoji: '🔄',
+    description: 'Warm follow-ups & negotiations from previous days’ pipeline',
+  },
+  {
+    code: 'CLOSING_DEMO',
+    label: 'Live Closing Demo & Pricing',
+    shortLabel: 'Live Demo',
+    emoji: '💻',
+    description: 'Live product walkthrough & modular pricing presentation',
+  },
+  {
+    code: 'PROPOSAL_NEGOTIATION',
+    label: 'Proposal & Objection Handling',
+    shortLabel: 'Proposals',
+    emoji: '📑',
+    description: 'Custom quotes, multi-outlet structuring & payment settlement push',
+  },
+  {
+    code: 'EOD_COACHING',
+    label: 'EOD Wrap-Up & COO Huddle',
+    shortLabel: 'EOD & Sync',
+    emoji: '📝',
+    description: 'CRM hygiene, EOD report submission & COO coaching review',
+  },
+];
+
+export function getCloserActivityMeta(code: string): CloserActivityModeMeta {
+  return (
+    CLOSER_ACTIVITY_MODES.find((m) => m.code === code) || CLOSER_ACTIVITY_MODES[0]
+  );
+}
 
 export type CloserDispositionMeta = {
   code: CloserDisposition;
@@ -425,6 +483,133 @@ export function partitionCloserQueue(
   };
 }
 
+export type CloserLiveStatus = 'ACTIVE' | 'AUTO_PAUSED_IDLE' | 'OFFLINE';
+
+export type CloserTimeSummary = {
+  liveStatus: CloserLiveStatus;
+  activeSession: CloserWorkSessionRecord | null;
+  latestAutoPausedToday: CloserWorkSessionRecord | null;
+  todayMinutes: number;
+  todayHours: number;
+  todayTargetHours: number;
+  todayProgressPct: number;
+  weekMinutes: number;
+  weekHours: number;
+  monthMinutes: number;
+  monthHours: number;
+  autoPausedTodayCount: number;
+  firstShiftStartByDate: Map<string, number>;
+  activityBreakdownToday: Record<string, number>;
+};
+
+export function getSessionEffectiveMinutes(
+  s: CloserWorkSessionRecord,
+  now: Date = new Date()
+): number {
+  if (s.status === 'ACTIVE') {
+    const elapsed = Math.round(
+      (now.getTime() - new Date(s.startedAt).getTime()) / 60000
+    );
+    return Math.max(s.durationMinutes || 0, Math.max(1, elapsed));
+  }
+  return Math.max(0, s.durationMinutes || 0);
+}
+
+export function computeCloserTimeSummary(
+  closerId: string,
+  allSessions: CloserWorkSessionRecord[],
+  now: Date = new Date()
+): CloserTimeSummary {
+  const todayIST = toIstDateKey(now);
+  const weekStartIST = getIsoWeekStartKey(todayIST);
+  const monthPrefix = todayIST.slice(0, 7);
+
+  const mine = allSessions
+    .filter((s) => s.employeeId === closerId)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+
+  const activeSession = mine.find((s) => s.status === 'ACTIVE') || null;
+  const latestAutoPausedToday =
+    mine.find(
+      (s) => s.status === 'AUTO_PAUSED_IDLE' && s.sessionDate === todayIST
+    ) || null;
+
+  let liveStatus: CloserLiveStatus = 'OFFLINE';
+  if (activeSession) {
+    liveStatus = 'ACTIVE';
+  } else if (latestAutoPausedToday) {
+    // Only show AUTO_PAUSED_IDLE if the latest session today was auto-paused (not subsequently completed)
+    const latestToday = mine.find((s) => s.sessionDate === todayIST);
+    if (latestToday?.status === 'AUTO_PAUSED_IDLE') {
+      liveStatus = 'AUTO_PAUSED_IDLE';
+    }
+  }
+
+  let todayMinutes = 0;
+  let weekMinutes = 0;
+  let monthMinutes = 0;
+  let autoPausedTodayCount = 0;
+  const firstShiftStartByDate = new Map<string, number>();
+  const activityBreakdownToday: Record<string, number> = {};
+
+  for (const s of mine) {
+    const startMs = new Date(s.startedAt).getTime();
+    const existingFirst = firstShiftStartByDate.get(s.sessionDate);
+    if (existingFirst === undefined || startMs < existingFirst) {
+      firstShiftStartByDate.set(s.sessionDate, startMs);
+    }
+
+    if (s.sessionDate === todayIST && s.status === 'AUTO_PAUSED_IDLE') {
+      autoPausedTodayCount += 1;
+    }
+
+    // Count verified sessions + currently active sessions toward tracked hours
+    const countable =
+      s.status === 'ACTIVE' ||
+      (s.verifiedBySupervisor &&
+        (s.status === 'COMPLETED' || s.status === 'AUTO_PAUSED_IDLE'));
+    if (!countable) continue;
+
+    const mins = getSessionEffectiveMinutes(s, now);
+    if (s.sessionDate === todayIST) {
+      todayMinutes += mins;
+      activityBreakdownToday[s.activityType] =
+        (activityBreakdownToday[s.activityType] || 0) + mins;
+    }
+    if (s.sessionDate >= weekStartIST && s.sessionDate <= todayIST) {
+      weekMinutes += mins;
+    }
+    if (s.sessionDate.startsWith(monthPrefix)) {
+      monthMinutes += mins;
+    }
+  }
+
+  const todayHours = Math.round((todayMinutes / 60) * 10) / 10;
+  const weekHours = Math.round((weekMinutes / 60) * 10) / 10;
+  const monthHours = Math.round((monthMinutes / 60) * 10) / 10;
+  const todayProgressPct = Math.min(
+    100,
+    Math.round((todayMinutes / CLOSER_CONSTANTS.DAILY_MINUTES_TARGET) * 100)
+  );
+
+  return {
+    liveStatus,
+    activeSession,
+    latestAutoPausedToday,
+    todayMinutes,
+    todayHours,
+    todayTargetHours: CLOSER_CONSTANTS.DAILY_HOURS_TARGET,
+    todayProgressPct,
+    weekMinutes,
+    weekHours,
+    monthMinutes,
+    monthHours,
+    autoPausedTodayCount,
+    firstShiftStartByDate,
+    activityBreakdownToday,
+  };
+}
+
 export type CloserPerformanceScorecard = {
   closerId: string;
   todayAssigned: number;
@@ -449,6 +634,19 @@ export type CloserPerformanceScorecard = {
   eodTodayUnworked: number;
   eodOnTimeCount: number;
   eodTotalReports: number;
+  // Time Tracker Metrics (8h/day target, 1h standby)
+  liveStatus: CloserLiveStatus;
+  activeActivityType: string | null;
+  activeTaskTitle: string | null;
+  activeElapsedMins: number;
+  todayMinutes: number;
+  todayHours: number;
+  dailyHoursTarget: number;
+  dailyHoursProgressPct: number;
+  weekHours: number;
+  monthHours: number;
+  leadsWorkedPerActiveHour: number | null;
+  autoPausedTodayCount: number;
 };
 
 export function computeCloserPerformanceScorecard(
@@ -457,7 +655,8 @@ export function computeCloserPerformanceScorecard(
   allReports: CloserDailyReportRecord[],
   leads: Lead[],
   now: Date = new Date(),
-  incentivePercent: number = CLOSER_CONSTANTS.INCENTIVE_PERCENT
+  incentivePercent: number = CLOSER_CONSTANTS.INCENTIVE_PERCENT,
+  allSessions: CloserWorkSessionRecord[] = []
 ): CloserPerformanceScorecard {
   const todayIST = toIstDateKey(now);
   const weekStartIST = getIsoWeekStartKey(todayIST);
@@ -466,6 +665,7 @@ export function computeCloserPerformanceScorecard(
   const leadsMap = new Map<string, Lead>(leads.map((l) => [l.leadId, l]));
   const mine = allAssignments.filter((a) => a.closerId === closerId && !a.isRecycled);
   const myReports = allReports.filter((r) => r.closerId === closerId);
+  const timeSummary = computeCloserTimeSummary(closerId, allSessions, now);
 
   const { todayBatch, carryOverQueue } = partitionCloserQueue(mine, leadsMap, todayIST);
   const todayMetrics = computeCloserBatchMetrics(todayBatch, leadsMap);
@@ -477,6 +677,28 @@ export function computeCloserPerformanceScorecard(
 
   const monthAssignments = mine.filter((a) => a.batchDate.startsWith(monthPrefix));
   const monthMetrics = computeCloserBatchMetrics(monthAssignments, leadsMap);
+
+  // Shift-aware Speed-to-Lead: measure from max(assignedAt, shiftStartedAt) when shift start exists for that batchDate
+  const shiftAwareDelays: number[] = [];
+  for (const a of monthAssignments) {
+    if (!a.firstTouchedAt || !a.assignedAt) continue;
+    const assignedMs = new Date(a.assignedAt).getTime();
+    const shiftStartMs = timeSummary.firstShiftStartByDate.get(a.batchDate);
+    const effectiveStartMs =
+      shiftStartMs !== undefined ? Math.max(assignedMs, shiftStartMs) : assignedMs;
+    const touchMs = new Date(a.firstTouchedAt).getTime();
+    if (touchMs >= effectiveStartMs) {
+      shiftAwareDelays.push(Math.round((touchMs - effectiveStartMs) / 60000));
+    } else if (touchMs >= assignedMs) {
+      shiftAwareDelays.push(Math.round((touchMs - assignedMs) / 60000));
+    }
+  }
+  const shiftAwareAvgFirstTouchMins =
+    shiftAwareDelays.length > 0
+      ? Math.round(
+          shiftAwareDelays.reduce((acc, m) => acc + m, 0) / shiftAwareDelays.length
+        )
+      : monthMetrics.avgTimeToFirstTouchMins;
 
   // Authoritative month closed deals & revenue directly from Converted leads where closerId === closerId
   const monthConvertedLeads = leads.filter((l) => {
@@ -510,8 +732,17 @@ export function computeCloserPerformanceScorecard(
       ? Math.round((monthClosedWon / monthMetrics.assignedCount) * 1000) / 10
       : 0;
 
+  const leadsWorkedPerActiveHour =
+    timeSummary.monthMinutes >= 15
+      ? Math.round((monthMetrics.workedCount / (timeSummary.monthMinutes / 60)) * 10) / 10
+      : null;
+
   const todayReport = myReports.find((r) => r.reportDate === todayIST);
   const monthReports = myReports.filter((r) => r.reportDate.startsWith(monthPrefix));
+
+  const activeElapsedMins = timeSummary.activeSession
+    ? getSessionEffectiveMinutes(timeSummary.activeSession, now)
+    : 0;
 
   return {
     closerId,
@@ -532,11 +763,23 @@ export function computeCloserPerformanceScorecard(
     touchCompletionRatePct,
     connectRatePct,
     closeRatePct,
-    avgTimeToFirstTouchMins: monthMetrics.avgTimeToFirstTouchMins,
+    avgTimeToFirstTouchMins: shiftAwareAvgFirstTouchMins,
     eodSubmittedToday: Boolean(todayReport),
     eodTodayUnworked: todayReport ? todayReport.unworkedCount : todayMetrics.unworkedCount,
     eodOnTimeCount: monthReports.filter((r) => r.isOnTime).length,
     eodTotalReports: monthReports.length,
+    liveStatus: timeSummary.liveStatus,
+    activeActivityType: timeSummary.activeSession?.activityType || null,
+    activeTaskTitle: timeSummary.activeSession?.taskTitle || null,
+    activeElapsedMins,
+    todayMinutes: timeSummary.todayMinutes,
+    todayHours: timeSummary.todayHours,
+    dailyHoursTarget: timeSummary.todayTargetHours,
+    dailyHoursProgressPct: timeSummary.todayProgressPct,
+    weekHours: timeSummary.weekHours,
+    monthHours: timeSummary.monthHours,
+    leadsWorkedPerActiveHour,
+    autoPausedTodayCount: timeSummary.autoPausedTodayCount,
   };
 }
 

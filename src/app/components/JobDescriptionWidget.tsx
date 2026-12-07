@@ -266,6 +266,10 @@ export default function JobDescriptionWidget({ role }: { role: string }) {
             your Carry-Over tab alongside tomorrow&apos;s fresh 10.
           </li>
           <li>
+            <strong>Shift Time Tracker:</strong> Log <strong>8h/day</strong> active closing blocks
+            (1-hour call-safe standby) — synced live to chat &amp; COO desk.
+          </li>
+          <li>
             <strong>EOD Report:</strong> Mandatory daily report submitted by{' '}
             <strong>9:00 PM IST</strong> (reviewed by COO).
           </li>

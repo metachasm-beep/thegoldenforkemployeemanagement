@@ -32,7 +32,12 @@ import {
   PRIMARY_MANAGER_EMAIL,
 } from '@/lib/closerEngine';
 import { loadCooCloserOversightStreams } from '@/lib/db/closerOversight';
-import { CloserDailyReportRecord, CloserLeadAssignmentRecord } from '@/types';
+import { sweepIdleCloserSessions } from '@/services/closerService';
+import {
+  CloserDailyReportRecord,
+  CloserLeadAssignmentRecord,
+  CloserWorkSessionRecord,
+} from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,6 +58,12 @@ export default async function Home() {
   const currentMonthPrefix = new Date().toISOString().slice(0, 7);
   const todayIST = toIstDateKey(new Date());
 
+  if (isCloser && loggedInEmployeeId) {
+    await sweepIdleCloserSessions(loggedInEmployeeId).catch(() => {});
+  } else if (canViewCoo) {
+    await sweepIdleCloserSessions().catch(() => {});
+  }
+
   const [
     employees,
     leads,
@@ -66,6 +77,7 @@ export default async function Home() {
     activeDeploymentsCount,
     closerAssignmentsRaw,
     closerDailyReportsRaw,
+    closerWorkSessionsRaw,
   ] = await Promise.all([
     getEmployees(),
     getLeads(),
@@ -137,6 +149,23 @@ export default async function Home() {
           })
           .catch(() => [])
       : Promise.resolve([]),
+    isCloser && loggedInEmployeeId
+      ? prisma.closerWorkSession
+          .findMany({
+            where: { employeeId: loggedInEmployeeId },
+            orderBy: { startedAt: 'desc' },
+            take: 150,
+          })
+          .catch(() => [])
+      : canViewCoo
+      ? prisma.closerWorkSession
+          .findMany({
+            where: { sessionDate: todayIST },
+            orderBy: { startedAt: 'desc' },
+            take: 100,
+          })
+          .catch(() => [])
+      : Promise.resolve([]),
   ]);
 
   const auditLogs = auditLogsRes.data;
@@ -160,6 +189,13 @@ export default async function Home() {
     submittedAt: r.submittedAt.toISOString(),
     cooReviewedAt: r.cooReviewedAt ? r.cooReviewedAt.toISOString() : null,
   }));
+  const closerWorkSessions: CloserWorkSessionRecord[] = closerWorkSessionsRaw.map((s: any) => ({
+    ...s,
+    startedAt: s.startedAt.toISOString(),
+    lastHeartbeatAt: s.lastHeartbeatAt.toISOString(),
+    endedAt: s.endedAt ? s.endedAt.toISOString() : null,
+  }));
+  const activeCloserSessionsToday = closerWorkSessions.filter((s) => s.status === 'ACTIVE');
 
   const closerEmployee = isCloser
     ? employees.find((e) => e.id === loggedInEmployeeId) || null
@@ -237,6 +273,12 @@ export default async function Home() {
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
                     COO Timer Idle
+                  </span>
+                )}
+                {activeCloserSessionsToday.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-400/40 animate-pulse">
+                    ● {activeCloserSessionsToday.length} Closer
+                    {activeCloserSessionsToday.length === 1 ? '' : 's'} Active Now
                   </span>
                 )}
               </div>
@@ -371,6 +413,7 @@ export default async function Home() {
             leads={closerScopedLeads}
             assignments={closerAssignments}
             dailyReports={closerDailyReports}
+            workSessions={closerWorkSessions}
             todayIST={todayIST}
             customFieldDefs={customFields}
           />

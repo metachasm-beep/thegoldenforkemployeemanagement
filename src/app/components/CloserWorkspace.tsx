@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -19,24 +19,38 @@ import {
   Send,
   IndianRupee,
   RefreshCw,
+  Play,
+  Square,
+  PauseCircle,
+  LifeBuoy,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   CloserDailyReportRecord,
   CloserLeadAssignmentRecord,
+  CloserWorkSessionRecord,
   CustomFieldDefinition,
   Employee,
   Lead,
   SalaryReport,
 } from '@/types';
 import {
+  CLOSER_ACTIVITY_MODES,
   CLOSER_CONSTANTS,
   CLOSER_SELECTABLE_DISPOSITIONS,
   computeCloserBatchMetrics,
+  computeCloserTimeSummary,
+  getCloserActivityMeta,
   getDispositionMeta,
   partitionCloserQueue,
 } from '@/lib/closerEngine';
 import { getLeadNetAnnualRevenue } from '@/lib/compensation';
 import {
+  requestCooBackup,
+  resumeCloserWorkSession,
+  startCloserWorkSession,
+  stopCloserWorkSession,
   submitCloserDailyReport,
   updateCloserAssignment,
 } from '@/services/closerService';
@@ -49,6 +63,7 @@ type Props = {
   leads: Lead[];
   assignments: CloserLeadAssignmentRecord[];
   dailyReports: CloserDailyReportRecord[];
+  workSessions?: CloserWorkSessionRecord[];
   todayIST: string;
   customFieldDefs?: CustomFieldDefinition[];
 };
@@ -67,6 +82,7 @@ export default function CloserWorkspace({
   leads,
   assignments,
   dailyReports,
+  workSessions = [],
   todayIST,
   customFieldDefs = [],
 }: Props) {
@@ -74,6 +90,129 @@ export default function CloserWorkspace({
   const [activeTab, setActiveTab] = useState<'today' | 'carryover' | 'eod'>('today');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, LocalDraft>>({});
+
+  // Shift / Activity Block Time Tracker state (8h/day target, 1h standby)
+  const timeSummary = useMemo(
+    () => computeCloserTimeSummary(closer.id, workSessions),
+    [closer.id, workSessions]
+  );
+  const activeSession = timeSummary.activeSession;
+  const [elapsedMinutes, setElapsedMinutes] = useState<number>(
+    activeSession?.durationMinutes || 0
+  );
+  const lastActivityRef = useRef<number>(Date.now());
+  const [selectedActivityType, setSelectedActivityType] = useState<string>(
+    activeSession?.activityType || 'DAILY_QUEUE_CALLING'
+  );
+  const [shiftTaskTitle, setShiftTaskTitle] = useState<string>('');
+  const [shiftClosingNotes, setShiftClosingNotes] = useState<string>('');
+  const [timerBusy, setTimerBusy] = useState<boolean>(false);
+  const [showTodayBlocks, setShowTodayBlocks] = useState<boolean>(false);
+
+  // 1-Click COO Backup Escalation state
+  const [showBackupBox, setShowBackupBox] = useState<boolean>(false);
+  const [backupLeadId, setBackupLeadId] = useState<string>('');
+  const [backupMessage, setBackupMessage] = useState<string>('');
+  const [sendingBackup, setSendingBackup] = useState<boolean>(false);
+
+  const todayBlocks = useMemo(
+    () =>
+      workSessions
+        .filter((s) => s.employeeId === closer.id && s.sessionDate === todayIST)
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
+    [workSessions, closer.id, todayIST]
+  );
+
+  // Track user interaction for 1-hour anti-idle standby
+  useEffect(() => {
+    if (!activeSession?.id) return;
+    lastActivityRef.current = Date.now();
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener('mousemove', markActive);
+    window.addEventListener('keydown', markActive);
+    window.addEventListener('click', markActive);
+    window.addEventListener('scroll', markActive);
+    window.addEventListener('pointerdown', markActive);
+    window.addEventListener('touchstart', markActive);
+    window.addEventListener('focus', markActive);
+    return () => {
+      window.removeEventListener('mousemove', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('click', markActive);
+      window.removeEventListener('scroll', markActive);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('touchstart', markActive);
+      window.removeEventListener('focus', markActive);
+    };
+  }, [activeSession?.id]);
+
+  // 1-minute heartbeat to /api/closer/heartbeat while shift session is ACTIVE
+  useEffect(() => {
+    if (!activeSession?.id) return;
+    const sessionId = activeSession.id;
+    const startedAtStr = activeSession.startedAt;
+
+    const updateLocalClock = () => {
+      const mins = Math.max(
+        1,
+        Math.round((Date.now() - new Date(startedAtStr).getTime()) / 60000)
+      );
+      setElapsedMinutes(mins);
+    };
+    updateLocalClock();
+
+    const sendHeartbeat = async () => {
+      updateLocalClock();
+      const idleMs = Math.max(0, Date.now() - lastActivityRef.current);
+      try {
+        const res = await fetch('/api/closer/heartbeat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, idleMs }),
+        });
+        const data = await res.json();
+        if (data.status === 'AUTO_PAUSED_IDLE') {
+          toast.warning(
+            'Closing shift auto-paused after 1 hour of CRM inactivity. Click Resume to continue.'
+          );
+          router.refresh();
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        lastActivityRef.current = Date.now();
+        void sendHeartbeat();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const interval = setInterval(sendHeartbeat, 60000);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      clearInterval(interval);
+    };
+  }, [activeSession?.id, activeSession?.startedAt, router]);
+
+  const liveTodayMinutes = useMemo(() => {
+    if (!activeSession) return timeSummary.todayMinutes;
+    const baseWithoutActive = Math.max(
+      0,
+      timeSummary.todayMinutes - (activeSession.durationMinutes || 0)
+    );
+    return baseWithoutActive + Math.max(elapsedMinutes, activeSession.durationMinutes || 1);
+  }, [activeSession, timeSummary.todayMinutes, elapsedMinutes]);
+
+  const liveTodayHours = Math.round((liveTodayMinutes / 60) * 10) / 10;
+  const liveTodayHoursPct = Math.min(
+    100,
+    Math.round((liveTodayMinutes / CLOSER_CONSTANTS.DAILY_MINUTES_TARGET) * 100)
+  );
 
   // Full Lead Modal state
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
@@ -126,6 +265,7 @@ export default function CloserWorkspace({
   };
 
   const handleSaveAssignment = async (a: CloserLeadAssignmentRecord, override?: Partial<LocalDraft>) => {
+    lastActivityRef.current = Date.now();
     const draft = { ...getDraft(a), ...(override || {}) };
     setSavingId(a.id);
     const res = await updateCloserAssignment({
@@ -146,12 +286,78 @@ export default function CloserWorkspace({
   };
 
   const handleQuickCall = async (a: CloserLeadAssignmentRecord) => {
+    lastActivityRef.current = Date.now();
     const current = getDraft(a);
     const nextCalls = current.callAttempts + 1;
     const nextDisp =
       current.disposition === 'UNWORKED' ? 'CALL_ATTEMPTED' : current.disposition;
     patchDraft(a, { callAttempts: nextCalls, disposition: nextDisp });
     await handleSaveAssignment(a, { callAttempts: nextCalls, disposition: nextDisp });
+  };
+
+  const handleStartOrSwitchShift = async (activityCode: string, customTitle?: string) => {
+    setTimerBusy(true);
+    lastActivityRef.current = Date.now();
+    const res = await startCloserWorkSession({
+      activityType: activityCode,
+      taskTitle: customTitle ?? shiftTaskTitle,
+    });
+    setTimerBusy(false);
+    if (res.success) {
+      setSelectedActivityType(activityCode);
+      setShiftTaskTitle('');
+      const meta = getCloserActivityMeta(activityCode);
+      toast.success(`Shift timer active: ${meta.emoji} ${meta.label}`);
+      router.refresh();
+    } else {
+      toast.error(res.error || 'Failed to start closing shift.');
+    }
+  };
+
+  const handleStopShift = async () => {
+    if (!activeSession) return;
+    setTimerBusy(true);
+    const res = await stopCloserWorkSession(activeSession.id, shiftClosingNotes);
+    setTimerBusy(false);
+    if (res.success) {
+      setShiftClosingNotes('');
+      toast.success(`Shift block logged (${res.durationMinutes}m).`);
+      router.refresh();
+    } else {
+      toast.error(res.error || 'Failed to stop shift block.');
+    }
+  };
+
+  const handleResumePausedShift = async (sessionId: string) => {
+    setTimerBusy(true);
+    lastActivityRef.current = Date.now();
+    const res = await resumeCloserWorkSession(sessionId);
+    setTimerBusy(false);
+    if (res.success) {
+      toast.success('Resumed auto-paused closing shift!');
+      router.refresh();
+    } else {
+      toast.error(res.error || 'Failed to resume shift.');
+    }
+  };
+
+  const handleSendCooBackup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSendingBackup(true);
+    lastActivityRef.current = Date.now();
+    const res = await requestCooBackup({
+      leadId: backupLeadId || null,
+      message: backupMessage,
+    });
+    setSendingBackup(false);
+    if (res.success) {
+      toast.success('COO & Management pinged in #closer-desk!');
+      setBackupMessage('');
+      setBackupLeadId('');
+      setShowBackupBox(false);
+    } else {
+      toast.error(res.error || 'Failed to send backup request.');
+    }
   };
 
   const handleSubmitEod = async (e: React.FormEvent) => {
@@ -251,6 +457,9 @@ export default function CloserWorkspace({
               <>
                 <a
                   href={`tel:${lead.phone}`}
+                  onClick={() => {
+                    lastActivityRef.current = Date.now();
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
                 >
                   <Phone size={13} /> {lead.phone}
@@ -260,6 +469,9 @@ export default function CloserWorkspace({
                     href={`https://wa.me/${waPhone}`}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={() => {
+                      lastActivityRef.current = Date.now();
+                    }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-green-50 dark:bg-green-950/50 text-green-700 dark:text-green-300 border border-green-200 dark:border-green-800 text-xs font-bold hover:bg-green-100 transition-colors"
                   >
                     <MessageCircle size={13} /> WA
@@ -520,6 +732,303 @@ export default function CloserWorkspace({
         </div>
       </section>
 
+      {/* SINGLE SHIFT / ACTIVITY BLOCK TIME TRACKER (8h/day target, 1h standby) */}
+      <section className="bg-white dark:bg-gray-900 p-5 rounded-3xl shadow-sm border border-indigo-200/80 dark:border-indigo-900/60 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div
+              className={`p-2.5 rounded-2xl border shrink-0 ${
+                activeSession
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400'
+                  : timeSummary.liveStatus === 'AUTO_PAUSED_IDLE'
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400'
+                  : 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400'
+              }`}
+            >
+              <Clock size={20} />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-gray-900 dark:text-white">
+                  Closer Shift Time Tracker
+                </h2>
+                {activeSession ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 animate-pulse">
+                    ● LIVE • {getCloserActivityMeta(activeSession.activityType).emoji}{' '}
+                    {getCloserActivityMeta(activeSession.activityType).shortLabel} (
+                    {elapsedMinutes >= 60
+                      ? `${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m`
+                      : `${elapsedMinutes}m`}
+                    )
+                  </span>
+                ) : timeSummary.liveStatus === 'AUTO_PAUSED_IDLE' ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                    <PauseCircle size={12} /> Auto-Paused (1h Idle)
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400">
+                    Shift Idle
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Daily Target: <strong>{CLOSER_CONSTANTS.DAILY_HOURS_TARGET}h/day</strong> • 1-hour
+                call-safe standby • Auto-synced to your live chat status &amp; 9 PM IST EOD report.
+              </p>
+            </div>
+          </div>
+
+          {/* Today's 8h Progress & Backup Ping */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-[175px] bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 rounded-2xl px-3.5 py-2">
+              <div className="flex justify-between text-[11px] font-bold mb-1">
+                <span className="text-gray-500 dark:text-gray-400">Today&apos;s Hours</span>
+                <span className="text-indigo-700 dark:text-indigo-300 tabular-nums">
+                  {liveTodayHours.toFixed(1)}h / {CLOSER_CONSTANTS.DAILY_HOURS_TARGET}h (
+                  {liveTodayHoursPct}%)
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    liveTodayHours >= CLOSER_CONSTANTS.DAILY_HOURS_TARGET
+                      ? 'bg-emerald-500'
+                      : 'bg-indigo-600'
+                  }`}
+                  style={{ width: `${liveTodayHoursPct}%` }}
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowBackupBox((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold transition-colors"
+            >
+              <LifeBuoy size={14} /> Ping COO Backup
+            </button>
+          </div>
+        </div>
+
+        {/* 1-Click COO Backup Escalation Drawer */}
+        {showBackupBox && (
+          <form
+            onSubmit={handleSendCooBackup}
+            className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+          >
+            <div className="md:col-span-4">
+              <label className="block text-[10px] font-bold uppercase text-amber-900 dark:text-amber-300 mb-1">
+                Related Deal (Optional)
+              </label>
+              <select
+                value={backupLeadId}
+                onChange={(e) => setBackupLeadId(e.target.value)}
+                className="w-full rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-900 px-3 py-2 text-xs text-gray-900 dark:text-white outline-none"
+              >
+                <option value="">General Closing Escalation</option>
+                {[...todayBatch, ...carryOverQueue].map((a) => {
+                  const l = leadsMap.get(a.leadId);
+                  if (!l) return null;
+                  return (
+                    <option key={a.id} value={l.leadId}>
+                      {l.name} ({l.status})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+            <div className="md:col-span-6">
+              <label className="block text-[10px] font-bold uppercase text-amber-900 dark:text-amber-300 mb-1">
+                What Backup Do You Need From COO / Manager? *
+              </label>
+              <input
+                type="text"
+                required
+                value={backupMessage}
+                onChange={(e) => setBackupMessage(e.target.value)}
+                placeholder="e.g., Hotel owner wants custom 4-branch PMS pricing — can COO join call at 4 PM?"
+                className="w-full rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-900 px-3 py-2 text-xs text-gray-900 dark:text-white outline-none"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <button
+                type="submit"
+                disabled={sendingBackup}
+                className="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-50"
+              >
+                {sendingBackup ? 'Sending...' : 'Send Ping'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Active vs Idle Shift Controls */}
+        {activeSession ? (
+          <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-3.5">
+            {/* Quick Activity Mode Switcher Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300 mr-1">
+                Switch Block Mode:
+              </span>
+              {CLOSER_ACTIVITY_MODES.map((m) => {
+                const isCurr = activeSession.activityType === m.code;
+                return (
+                  <button
+                    key={m.code}
+                    type="button"
+                    disabled={timerBusy || isCurr}
+                    onClick={() => handleStartOrSwitchShift(m.code, m.label)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-colors ${
+                      isCurr
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                        : 'bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-emerald-400'
+                    }`}
+                  >
+                    {m.emoji} {m.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+              <input
+                type="text"
+                value={shiftClosingNotes}
+                onChange={(e) => setShiftClosingNotes(e.target.value)}
+                placeholder="Optional outcome note before ending this block (e.g., Completed 6 outbound calls, 2 proposals sent)..."
+                className="flex-1 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-gray-900 px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                disabled={timerBusy}
+                onClick={handleStopShift}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition-colors shrink-0 disabled:opacity-50"
+              >
+                <Square size={13} /> Complete &amp; Log Block
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {timeSummary.liveStatus === 'AUTO_PAUSED_IDLE' &&
+              timeSummary.latestAutoPausedToday && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+                  <div className="flex items-center gap-2">
+                    <PauseCircle size={16} className="text-amber-600 shrink-0" />
+                    <span>
+                      Your previous block (
+                      <strong>
+                        {getCloserActivityMeta(timeSummary.latestAutoPausedToday.activityType).label}
+                      </strong>
+                      ) was auto-paused after 1 hour of inactivity.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={timerBusy}
+                    onClick={() =>
+                      handleResumePausedShift(timeSummary.latestAutoPausedToday!.id)
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition-colors disabled:opacity-50"
+                  >
+                    <Play size={13} /> Resume Previous Block
+                  </button>
+                </div>
+              )}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-4">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                  Activity Mode
+                </label>
+                <select
+                  value={selectedActivityType}
+                  onChange={(e) => setSelectedActivityType(e.target.value)}
+                  className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-900 dark:text-white outline-none focus:border-indigo-500"
+                >
+                  {CLOSER_ACTIVITY_MODES.map((m) => (
+                    <option key={m.code} value={m.code}>
+                      {m.emoji} {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-5">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                  Shift / Block Focus (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={shiftTaskTitle}
+                  onChange={(e) => setShiftTaskTitle(e.target.value)}
+                  placeholder="e.g., Morning dialing wave on Today's 10 leads"
+                  className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <button
+                  type="button"
+                  disabled={timerBusy}
+                  onClick={() => handleStartOrSwitchShift(selectedActivityType)}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <Play size={14} /> {timerBusy ? 'Starting...' : 'Start Closing Shift'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Today's Shift Blocks Toggle */}
+        {todayBlocks.length > 0 && (
+          <div className="pt-2 border-t border-gray-100 dark:border-gray-800">
+            <button
+              type="button"
+              onClick={() => setShowTodayBlocks((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-gray-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+            >
+              {showTodayBlocks ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              Today&apos;s Tracked Blocks ({todayBlocks.length}) • Total {liveTodayHours.toFixed(1)}h
+            </button>
+
+            {showTodayBlocks && (
+              <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-2">
+                {todayBlocks.map((b) => {
+                  const meta = getCloserActivityMeta(b.activityType);
+                  const mins =
+                    b.status === 'ACTIVE'
+                      ? Math.max(elapsedMinutes, b.durationMinutes || 1)
+                      : b.durationMinutes;
+                  return (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800/60 border border-gray-200/70 dark:border-gray-700/60 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-gray-900 dark:text-white truncate">
+                          {meta.emoji} {b.taskTitle || meta.label}
+                        </p>
+                        <p className="text-[10px] text-gray-500">
+                          {new Date(b.startedAt).toLocaleTimeString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}{' '}
+                          IST • {b.status.replace(/_/g, ' ')}
+                        </p>
+                      </div>
+                      <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+                        {mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* NAVIGATION TABS */}
       <div className="flex flex-wrap gap-2 bg-white dark:bg-gray-900 p-2 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-800">
         <button
@@ -640,7 +1149,7 @@ export default function CloserWorkspace({
             </div>
 
             {/* Auto-Computed Objective Snapshot */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 text-center">
                 <p className="text-[10px] uppercase text-gray-500">Assigned</p>
                 <p className="text-lg font-black text-gray-900 dark:text-white tabular-nums">
@@ -685,6 +1194,17 @@ export default function CloserWorkspace({
                 </p>
                 <p className="text-lg font-black text-indigo-700 dark:text-indigo-300 tabular-nums">
                   {todayMetrics.proposalsSentCount} / {todayMetrics.sentForVerificationCount + todayMetrics.closedWonCount}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-center col-span-2 sm:col-span-1">
+                <p className="text-[10px] uppercase text-sky-700 dark:text-sky-300 font-bold">
+                  Shift Time
+                </p>
+                <p className="text-lg font-black text-sky-700 dark:text-sky-300 tabular-nums">
+                  {liveTodayHours.toFixed(1)}h
+                  <span className="text-[10px] font-semibold opacity-75">
+                    /{CLOSER_CONSTANTS.DAILY_HOURS_TARGET}h
+                  </span>
                 </p>
               </div>
             </div>
@@ -816,8 +1336,11 @@ export default function CloserWorkspace({
                     </div>
 
                     <p className="text-gray-600 dark:text-gray-300">
-                      Worked <strong>{r.workedCount}/{r.assignedCount}</strong> • Connected:{' '}
-                      <strong>{r.connectedCount}</strong> • Proposals:{' '}
+                      Worked <strong>{r.workedCount}/{r.assignedCount}</strong> • Shift:{' '}
+                      <strong>
+                        {((r.trackedMinutesToday || 0) / 60).toFixed(1)}h/{CLOSER_CONSTANTS.DAILY_HOURS_TARGET}h
+                      </strong>{' '}
+                      • Connected: <strong>{r.connectedCount}</strong> • Proposals:{' '}
                       <strong>{r.proposalsSentCount}</strong> • Closed:{' '}
                       <strong>{r.closedWonCount}</strong>
                     </p>

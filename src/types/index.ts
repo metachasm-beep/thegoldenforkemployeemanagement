@@ -157,6 +157,7 @@ export type CloserDailyReportRecord = {
   closedWonCount: number;
   lostCount: number;
   netRevenueClosed: number;
+  trackedMinutesToday?: number;
   winsSummary: string;
   topObjections: string;
   tomorrowHotClosures: string;
@@ -166,6 +167,30 @@ export type CloserDailyReportRecord = {
   cooReviewedAt?: string | null;
   cooRating?: CloserCooRating | string | null;
   cooFeedback?: string | null;
+};
+
+export type CloserActivityType =
+  | 'DAILY_QUEUE_CALLING'
+  | 'CARRYOVER_FOLLOWUP'
+  | 'CLOSING_DEMO'
+  | 'PROPOSAL_NEGOTIATION'
+  | 'EOD_COACHING';
+
+export type CloserWorkSessionRecord = {
+  id: string;
+  employeeId: string;
+  activityType: CloserActivityType | string;
+  taskTitle: string;
+  notes: string;
+  relatedLeadId?: string | null;
+  sessionDate: string; // YYYY-MM-DD IST
+  startedAt: string;
+  lastHeartbeatAt: string;
+  endedAt?: string | null;
+  durationMinutes: number;
+  status: 'ACTIVE' | 'COMPLETED' | 'AUTO_PAUSED_IDLE' | 'FLAGGED_BY_SUPERVISOR' | string;
+  verifiedBySupervisor: boolean;
+  reviewedById?: string | null;
 };
 
 export type AuditLog = {
