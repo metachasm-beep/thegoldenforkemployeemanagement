@@ -1,15 +1,21 @@
 import {
   DEFAULT_HR_CANDIDATE_FILTERS,
   DEFAULT_HR_INTERVIEW_FILTERS,
+  canHrOnboardCandidate,
+  computeCandidateKycProgress,
+  computeHrDailyEodSnapshot,
   computeHrRecruitmentAnalytics,
   computeOverallScore,
   filterAndSortHrCandidates,
   filterAndSortHrInterviews,
   findDuplicateCandidates,
   flattenCandidateInterviews,
+  getHrEodDeadlineUtc,
   normalizePhoneDigits,
 } from './hrRecruitment';
-import { Employee, HrCandidateRecord, HrInterviewRecord, Lead } from '@/types';
+import { buildHrReminderTemplates } from './hrReminders';
+import { getInterviewScriptForRole } from './hrInterviewScripts';
+import { Employee, HrCandidateRecord, HrChannelSpendRecord, HrInterviewRecord, Lead } from '@/types';
 
 const nowRef = new Date('2026-12-08T12:00:00.000Z'); // 2026-12-08 17:30 IST
 
@@ -110,6 +116,15 @@ function makeCandidate(overrides: Partial<HrCandidateRecord> = {}): HrCandidateR
     managerFeedback: overrides.managerFeedback ?? null,
     managerReviewedById: overrides.managerReviewedById ?? null,
     managerReviewedAt: overrides.managerReviewedAt ?? null,
+    panNumber: overrides.panNumber ?? null,
+    aadhaarNumber: overrides.aadhaarNumber ?? null,
+    bankAccountSummary: overrides.bankAccountSummary ?? null,
+    signedAgreementUrl: overrides.signedAgreementUrl ?? null,
+    kycPanVerified: overrides.kycPanVerified ?? false,
+    kycAadhaarVerified: overrides.kycAadhaarVerified ?? false,
+    kycBankVerified: overrides.kycBankVerified ?? false,
+    kycAgreementSigned: overrides.kycAgreementSigned ?? false,
+    kycInductionDone: overrides.kycInductionDone ?? false,
     createdAt: overrides.createdAt || '2026-12-08T08:00:00.000Z',
     updatedAt: overrides.updatedAt || '2026-12-08T10:00:00.000Z',
     interviews: overrides.interviews || [makeInterview()],
@@ -294,5 +309,128 @@ describe('hrRecruitment engine', () => {
       nowRef
     );
     expect(strongOnly.map((i) => i.id)).toEqual(['iv-new']);
+  });
+
+  test('Feature 3: enforces Manager/COO pre-hire approval gate for Closer & Team Lead but allows Sales Execs', () => {
+    const closerUnapproved = makeCandidate({
+      roleApplied: 'Closer',
+      onboardedEmployeeId: null,
+      managerReviewStatus: 'NONE',
+    });
+    expect(canHrOnboardCandidate(closerUnapproved, 'HR').allowed).toBe(false);
+    expect(canHrOnboardCandidate(closerUnapproved, 'HR').needsManagerApproval).toBe(true);
+    expect(canHrOnboardCandidate(closerUnapproved, 'Manager').allowed).toBe(true);
+    expect(canHrOnboardCandidate(closerUnapproved, 'COO').allowed).toBe(true);
+
+    const closerApproved = { ...closerUnapproved, managerReviewStatus: 'APPROVED' };
+    expect(canHrOnboardCandidate(closerApproved, 'HR').allowed).toBe(true);
+
+    const salesExecUnapproved = makeCandidate({
+      roleApplied: 'Sales Executive',
+      onboardedEmployeeId: null,
+      managerReviewStatus: 'NONE',
+    });
+    expect(canHrOnboardCandidate(salesExecUnapproved, 'HR').allowed).toBe(true);
+  });
+
+  test('Feature 4 & 5 & 7: KYC progress, WhatsApp/Email reminders, and role-specific scripts work cleanly', () => {
+    const c = makeCandidate({
+      roleApplied: 'Closer',
+      kycPanVerified: true,
+      kycAadhaarVerified: true,
+      kycBankVerified: true,
+    });
+    const kyc = computeCandidateKycProgress(c);
+    expect(kyc.completed).toBe(3);
+    expect(kyc.total).toBe(5);
+    expect(kyc.percent).toBe(60);
+    expect(kyc.missing).toEqual(['Signed Agreement', 'Induction Done']);
+
+    const reminders = buildHrReminderTemplates({ candidate: c, hrName: 'Ananya HR' });
+    expect(reminders).toHaveLength(5);
+    expect(reminders[0].whatsappUrl).toContain('https://wa.me/919876543210?text=');
+    expect(reminders[0].mailtoUrl).toContain('mailto:rohan%40metachasm.com');
+
+    const closerScript = getInterviewScriptForRole('Closer');
+    expect(closerScript.role).toBe('Closer');
+    expect(closerScript.questions.length).toBeGreaterThanOrEqual(3);
+    expect(closerScript.roleplayPrompt.objectionToThrow).toContain('18% GST');
+  });
+
+  test('Feature 1 & 6: HR EOD snapshot shortfall/deadline, 30/60/90-day probation survival, and Cost-Per-Hire', () => {
+    // 2026-12-08 21:00 IST == 2026-12-08T15:30:00.000Z
+    expect(getHrEodDeadlineUtc('2026-12-08').toISOString()).toBe('2026-12-08T15:30:00.000Z');
+
+    const cToday = makeCandidate({
+      id: 'cand-today',
+      stage: 'HIRED',
+      onboardedEmployeeId: null,
+      expectedJoiningDate: '2026-12-09',
+      hiredDateIST: '2026-12-08',
+      interviews: [
+        makeInterview({ id: 'iv-a', interviewDateIST: '2026-12-08', outcome: 'HIRE' }),
+        makeInterview({ id: 'iv-b', interviewDateIST: '2026-12-08', outcome: 'NO_SHOW' }),
+      ],
+    });
+    const snap = computeHrDailyEodSnapshot({
+      candidates: [cToday],
+      hrEmployeeId: 'hr-1',
+      dateKeyIST: '2026-12-08',
+      dailyTarget: 8,
+    });
+    expect(snap.interviewsConductedCount).toBe(1);
+    expect(snap.noShowsCount).toBe(1);
+    expect(snap.shortfallCount).toBe(7);
+    expect(snap.hiresClosedCount).toBe(1);
+    expect(snap.expectedJoinersTomorrow).toBe(1);
+
+    // 45-day old retained employee + 75-day old offboarded employee + Naukri spend
+    const veteranRetained = makeCandidate({
+      id: 'cand-vet-1',
+      source: 'Naukri',
+      stage: 'ONBOARDED',
+      onboardedEmployeeId: 'emp-new-1',
+      hiredDateIST: '2026-10-20', // 49 days before 2026-12-08 -> eligible for 30d cohort
+    });
+    const veteranChurned = makeCandidate({
+      id: 'cand-vet-2',
+      source: 'Naukri',
+      stage: 'ONBOARDED',
+      onboardedEmployeeId: 'emp-gone-999', // not in active employees -> churned
+      hiredDateIST: '2026-09-01', // 98 days before 2026-12-08 -> eligible for 30/60/90 cohorts
+    });
+    const spends: HrChannelSpendRecord[] = [
+      {
+        id: 'sp-1',
+        month: '2026-12',
+        source: 'Naukri',
+        amountInr: 12000,
+        notes: 'Resdex + listings',
+        loggedById: 'hr-1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+
+    const analytics = computeHrRecruitmentAnalytics({
+      candidates: [veteranRetained, veteranChurned],
+      employees,
+      channelSpends: spends,
+      now: nowRef,
+    });
+
+    expect(analytics.probationSurvival.day30.eligible).toBe(2);
+    expect(analytics.probationSurvival.day30.retained).toBe(1);
+    expect(analytics.probationSurvival.day30.survivalPct).toBe(50);
+    expect(analytics.probationSurvival.day60.eligible).toBe(1);
+    expect(analytics.probationSurvival.day60.retained).toBe(0);
+    expect(analytics.probationSurvival.day90.eligible).toBe(1);
+
+    expect(analytics.costPerHire.totalSpendInr).toBe(12000);
+    expect(analytics.costPerHire.overallCostPerHire).toBe(6000); // 12,000 / 2 hires
+    expect(analytics.costPerHire.costPerRetainedHire).toBe(12000); // 12,000 / 1 retained
+    const naukriRow = analytics.sourceBreakdown.find((s) => s.source === 'Naukri')!;
+    expect(naukriRow.totalSpendInr).toBe(12000);
+    expect(naukriRow.costPerHire).toBe(6000);
   });
 });

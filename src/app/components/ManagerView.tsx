@@ -9,6 +9,8 @@ import {
   CustomFieldDefinition,
   CloserLeadAssignmentRecord,
   HrCandidateRecord,
+  HrChannelSpendRecord,
+  HrDailyReportRecord,
 } from '@/types';
 import { HiringRecord, toIstDateKey } from '@/lib/hiringMetrics';
 import { getLeadNetAnnualRevenue, PT_SALES_CONSTANTS } from '@/lib/compensation';
@@ -36,8 +38,12 @@ type Props = {
   auditLogs: AuditLog[];
   hiringRecords?: HiringRecord[];
   hrCandidates?: HrCandidateRecord[];
+  hrDailyReports?: HrDailyReportRecord[];
+  hrChannelSpends?: HrChannelSpendRecord[];
   todayIST?: string;
   customFieldDefs?: CustomFieldDefinition[];
+  currentUserId?: string;
+  currentUserName?: string;
   currentUserRole?: string;
   todayCloserAssignments?: CloserLeadAssignmentRecord[];
   isHR?: boolean;
@@ -53,8 +59,12 @@ export default function ManagerView({
   auditLogs,
   hiringRecords = [],
   hrCandidates = [],
+  hrDailyReports = [],
+  hrChannelSpends = [],
   todayIST,
   customFieldDefs = [],
+  currentUserId = '',
+  currentUserName = 'Team',
   currentUserRole,
   todayCloserAssignments = [],
   isHR = false,
@@ -380,8 +390,12 @@ export default function ManagerView({
         {hrTab === 'recruitment' && (
           <HrRecruitmentHub
             initialCandidates={hrCandidates}
+            initialDailyReports={hrDailyReports}
+            initialChannelSpends={hrChannelSpends}
             employees={employees}
             leads={leads}
+            currentUserId={currentUserId}
+            currentUserName={currentUserName}
             currentUserRole={currentUserRole || 'HR'}
             todayIST={resolvedTodayIST}
           />
@@ -512,8 +526,12 @@ export default function ManagerView({
       {activeTab === 'hr' && (
         <HrRecruitmentHub
           initialCandidates={hrCandidates}
+          initialDailyReports={hrDailyReports}
+          initialChannelSpends={hrChannelSpends}
           employees={employees}
           leads={leads}
+          currentUserId={currentUserId}
+          currentUserName={currentUserName}
           currentUserRole={currentUserRole || 'Manager'}
           todayIST={resolvedTodayIST}
         />

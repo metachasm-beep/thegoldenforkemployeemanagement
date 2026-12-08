@@ -2,6 +2,7 @@ import {
   Employee,
   HrCandidateRecord,
   HrCandidateStage,
+  HrChannelSpendRecord,
   HrInterviewMode,
   HrInterviewOutcome,
   HrInterviewRecord,
@@ -14,6 +15,8 @@ import { HR_HIRING_TARGETS, getIsoWeekStartKey, toIstDateKey } from './hiringMet
 
 export const HR_DAILY_INTERVIEW_BENCHMARK = 8;
 export const HR_MONTHLY_HIRE_AIM = HR_HIRING_TARGETS.MONTHLY_AIM; // 30 hires/month
+export const HR_EOD_DEADLINE_HOUR_IST = 21; // 9:00 PM IST
+export const HR_APPROVAL_REQUIRED_ROLES = ['Closer', 'Team Lead'] as const;
 
 export const HR_CANDIDATE_STAGES: {
   value: HrCandidateStage;
@@ -359,6 +362,145 @@ export function isCandidateHired(candidate: HrCandidateRecord): boolean {
   return candidate.stage === 'HIRED' || candidate.stage === 'ONBOARDED';
 }
 
+// ---------- FEATURE 3: ROLE-BASED MANAGER APPROVAL GATE ----------
+
+export function requiresManagerApprovalToOnboard(role: string): boolean {
+  return (HR_APPROVAL_REQUIRED_ROLES as readonly string[]).includes(role);
+}
+
+export function canHrOnboardCandidate(
+  candidate: Pick<HrCandidateRecord, 'roleApplied' | 'managerReviewStatus' | 'onboardedEmployeeId'>,
+  actorRole: string,
+  targetRole?: string
+): { allowed: boolean; needsManagerApproval: boolean; reason?: string } {
+  if (candidate.onboardedEmployeeId) {
+    return {
+      allowed: false,
+      needsManagerApproval: false,
+      reason: 'Candidate is already onboarded in Team Directory.',
+    };
+  }
+  const effectiveRole = targetRole || candidate.roleApplied;
+  const isLeadership = actorRole === 'Manager' || actorRole === 'COO';
+  if (isLeadership) {
+    return { allowed: true, needsManagerApproval: false };
+  }
+  if (requiresManagerApprovalToOnboard(effectiveRole)) {
+    if (candidate.managerReviewStatus !== 'APPROVED') {
+      return {
+        allowed: false,
+        needsManagerApproval: true,
+        reason: `${effectiveRole} onboarding requires Manager or COO approval first.`,
+      };
+    }
+  }
+  return { allowed: true, needsManagerApproval: false };
+}
+
+// ---------- FEATURE 4: PRE-JOINING KYC CHECKLIST ----------
+
+export function computeCandidateKycProgress(candidate: HrCandidateRecord): {
+  completed: number;
+  total: number;
+  percent: number;
+  missing: string[];
+} {
+  const checks: { ok: boolean; label: string }[] = [
+    { ok: Boolean(candidate.kycPanVerified), label: 'PAN Verified' },
+    { ok: Boolean(candidate.kycAadhaarVerified), label: 'Aadhaar Verified' },
+    { ok: Boolean(candidate.kycBankVerified), label: 'Bank Details' },
+    { ok: Boolean(candidate.kycAgreementSigned), label: 'Signed Agreement' },
+    { ok: Boolean(candidate.kycInductionDone), label: 'Induction Done' },
+  ];
+  const completed = checks.filter((c) => c.ok).length;
+  const total = checks.length;
+  return {
+    completed,
+    total,
+    percent: Math.round((completed / total) * 100),
+    missing: checks.filter((c) => !c.ok).map((c) => c.label),
+  };
+}
+
+// ---------- FEATURE 1: HR DAILY EOD SNAPSHOT & DEADLINE ----------
+
+export function getHrEodDeadlineUtc(dateKeyIST: string): Date {
+  // 21:00:00 IST == 15:30:00 UTC of the same calendar date
+  const [y, m, d] = dateKeyIST.split('-').map(Number);
+  return new Date(Date.UTC(y, (m || 1) - 1, d || 1, 15, 30, 0));
+}
+
+export type HrDailyEodSnapshot = {
+  reportDate: string;
+  tomorrowIST: string;
+  interviewsTarget: number;
+  interviewsConductedCount: number;
+  shortfallCount: number;
+  noShowsCount: number;
+  offersExtendedCount: number;
+  hiresClosedCount: number;
+  expectedJoinersTomorrow: number;
+};
+
+export function computeHrDailyEodSnapshot(params: {
+  candidates: HrCandidateRecord[];
+  hrEmployeeId?: string;
+  dateKeyIST: string;
+  dailyTarget?: number;
+}): HrDailyEodSnapshot {
+  const { candidates, hrEmployeeId, dateKeyIST } = params;
+  const target = params.dailyTarget ?? HR_DAILY_INTERVIEW_BENCHMARK;
+  const tomorrowIST = shiftIstDateKey(dateKeyIST, 1);
+
+  let interviewsConductedCount = 0;
+  let noShowsCount = 0;
+  let offersExtendedCount = 0;
+  let hiresClosedCount = 0;
+  let expectedJoinersTomorrow = 0;
+
+  for (const c of candidates) {
+    const ownedOrAll = !hrEmployeeId || c.ownerHrId === hrEmployeeId || c.hiredById === hrEmployeeId;
+    for (const iv of c.interviews || []) {
+      if (iv.interviewDateIST !== dateKeyIST) continue;
+      if (hrEmployeeId && iv.interviewerId !== hrEmployeeId) continue;
+      if (isInterviewConducted(iv)) {
+        if (iv.outcome === 'NO_SHOW') {
+          noShowsCount += 1;
+        } else {
+          interviewsConductedCount += 1;
+        }
+      }
+    }
+    if (ownedOrAll) {
+      if (c.offerExtendedAt && toIstDateKey(c.offerExtendedAt) === dateKeyIST) {
+        offersExtendedCount += 1;
+      }
+      if (isCandidateHired(c) && (c.hiredDateIST === dateKeyIST || (c.hiredAt && toIstDateKey(c.hiredAt) === dateKeyIST))) {
+        hiresClosedCount += 1;
+      }
+      if (
+        (c.stage === 'HIRED' || c.stage === 'OFFER_EXTENDED') &&
+        !c.onboardedEmployeeId &&
+        c.expectedJoiningDate === tomorrowIST
+      ) {
+        expectedJoinersTomorrow += 1;
+      }
+    }
+  }
+
+  return {
+    reportDate: dateKeyIST,
+    tomorrowIST,
+    interviewsTarget: target,
+    interviewsConductedCount,
+    shortfallCount: Math.max(0, target - interviewsConductedCount),
+    noShowsCount,
+    offersExtendedCount,
+    hiresClosedCount,
+    expectedJoinersTomorrow,
+  };
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -441,8 +583,39 @@ export type HrSourceBreakdown = {
   interviews: number;
   hires: number;
   noShows: number;
+  retainedHires: number;
+  productiveHires: number;
   hireRatePct: number;
   noShowRatePct: number;
+  totalSpendInr: number;
+  costPerHire: number | null;
+  costPerRetainedHire: number | null;
+};
+
+export type HrProbationCohort = {
+  eligible: number;
+  retained: number;
+  survivalPct: number | null;
+};
+
+export type HrProbationSurvivalAnalytics = {
+  onboardedTotal: number;
+  activeRetainedTotal: number;
+  overallRetentionPct: number;
+  productiveHiresCount: number;
+  productiveHirePct: number;
+  day30: HrProbationCohort;
+  day60: HrProbationCohort;
+  day90: HrProbationCohort;
+};
+
+export type HrCostPerHireAnalytics = {
+  totalSpendInr: number;
+  thisMonthSpendInr: number;
+  overallCostPerHire: number | null;
+  costPerRetainedHire: number | null;
+  costPerProductiveHire: number | null;
+  costPerInterview: number | null;
 };
 
 export type HrRoleBreakdown = {
@@ -517,15 +690,18 @@ export type HrRecruitmentAnalytics = {
   roleBreakdown: HrRoleBreakdown[];
   rejectionBreakdown: HrRejectionBreakdown[];
   recruiters: HrRecruiterPerformance[];
+  probationSurvival: HrProbationSurvivalAnalytics;
+  costPerHire: HrCostPerHireAnalytics;
 };
 
 export function computeHrRecruitmentAnalytics(params: {
   candidates: HrCandidateRecord[];
   employees: Employee[];
   leads?: Lead[];
+  channelSpends?: HrChannelSpendRecord[];
   now?: Date;
 }): HrRecruitmentAnalytics {
-  const { candidates, employees, leads = [] } = params;
+  const { candidates, employees, leads = [], channelSpends = [] } = params;
   const now = params.now || new Date();
   const todayIST = toIstDateKey(now);
   const weekStartIST = getIsoWeekStartKey(todayIST);
@@ -658,32 +834,177 @@ export function computeHrRecruitmentAnalytics(params: {
     });
   }
 
-  // Source Breakdown
+  // Channel Spend Aggregation
+  const spendBySource = new Map<string, number>();
+  let totalSpendInr = 0;
+  let thisMonthSpendInr = 0;
+  for (const sp of channelSpends) {
+    const amt = Number(sp.amountInr) || 0;
+    if (amt <= 0) continue;
+    totalSpendInr += amt;
+    if (sp.month === monthPrefix) thisMonthSpendInr += amt;
+    const key = (sp.source || 'Direct').trim() || 'Direct';
+    spendBySource.set(key, (spendBySource.get(key) || 0) + amt);
+  }
+
+  // Probation Survival (30 / 60 / 90-Day Cohorts) & Productivity
+  const onboardedCandidates = candidates.filter((c) => Boolean(c.onboardedEmployeeId));
+  const parseDateKeyUtcMs = (dk: string) => {
+    const [y, m, d] = dk.split('-').map(Number);
+    return Date.UTC(y, (m || 1) - 1, d || 1);
+  };
+  const todayUtcMs = parseDateKeyUtcMs(todayIST);
+
+  let activeRetainedTotal = 0;
+  let productiveHiresCount = 0;
+  const cohorts = {
+    day30: { eligible: 0, retained: 0 },
+    day60: { eligible: 0, retained: 0 },
+    day90: { eligible: 0, retained: 0 },
+  };
+
+  for (const c of onboardedCandidates) {
+    const empId = c.onboardedEmployeeId!;
+    const activeEmp = empMap.get(empId);
+    const isActive = Boolean(activeEmp);
+    if (isActive) activeRetainedTotal += 1;
+
+    const perf = leadsByEmp.get(empId);
+    if (perf && (perf.leads > 0 || perf.conversions > 0)) {
+      productiveHiresCount += 1;
+    }
+
+    const startKey = activeEmp?.startDate
+      ? toIstDateKey(activeEmp.startDate)
+      : getHireDate(c);
+    const ageDays = Math.floor((todayUtcMs - parseDateKeyUtcMs(startKey)) / DAY_MS);
+
+    if (ageDays >= 30) {
+      cohorts.day30.eligible += 1;
+      if (isActive) cohorts.day30.retained += 1;
+    }
+    if (ageDays >= 60) {
+      cohorts.day60.eligible += 1;
+      if (isActive) cohorts.day60.retained += 1;
+    }
+    if (ageDays >= 90) {
+      cohorts.day90.eligible += 1;
+      if (isActive) cohorts.day90.retained += 1;
+    }
+  }
+
+  const toCohort = (c: { eligible: number; retained: number }): HrProbationCohort => ({
+    eligible: c.eligible,
+    retained: c.retained,
+    survivalPct: c.eligible > 0 ? Math.round((c.retained / c.eligible) * 1000) / 10 : null,
+  });
+
+  const probationSurvival: HrProbationSurvivalAnalytics = {
+    onboardedTotal: onboardedCandidates.length,
+    activeRetainedTotal,
+    overallRetentionPct:
+      onboardedCandidates.length > 0
+        ? Math.round((activeRetainedTotal / onboardedCandidates.length) * 1000) / 10
+        : 0,
+    productiveHiresCount,
+    productiveHirePct:
+      onboardedCandidates.length > 0
+        ? Math.round((productiveHiresCount / onboardedCandidates.length) * 1000) / 10
+        : 0,
+    day30: toCohort(cohorts.day30),
+    day60: toCohort(cohorts.day60),
+    day90: toCohort(cohorts.day90),
+  };
+
+  // Source Breakdown (with Spend & Cost-Per-Hire)
   const sourceMap = new Map<
     string,
-    { candidates: number; interviews: number; hires: number; noShows: number }
+    {
+      candidates: number;
+      interviews: number;
+      hires: number;
+      noShows: number;
+      retainedHires: number;
+      productiveHires: number;
+    }
   >();
+  for (const srcKey of spendBySource.keys()) {
+    sourceMap.set(srcKey, {
+      candidates: 0,
+      interviews: 0,
+      hires: 0,
+      noShows: 0,
+      retainedHires: 0,
+      productiveHires: 0,
+    });
+  }
   for (const c of candidates) {
     const src = (c.source || 'Direct').trim() || 'Direct';
-    const cur = sourceMap.get(src) || { candidates: 0, interviews: 0, hires: 0, noShows: 0 };
+    const cur = sourceMap.get(src) || {
+      candidates: 0,
+      interviews: 0,
+      hires: 0,
+      noShows: 0,
+      retainedHires: 0,
+      productiveHires: 0,
+    };
     cur.candidates += 1;
     const cConducted = (c.interviews || []).filter(isInterviewConducted);
     cur.interviews += cConducted.length;
     cur.noShows += cConducted.filter((iv) => iv.outcome === 'NO_SHOW').length;
     if (isCandidateHired(c)) cur.hires += 1;
+    if (c.onboardedEmployeeId && activeEmpIds.has(c.onboardedEmployeeId)) {
+      cur.retainedHires += 1;
+    }
+    if (c.onboardedEmployeeId) {
+      const perf = leadsByEmp.get(c.onboardedEmployeeId);
+      if (perf && (perf.leads > 0 || perf.conversions > 0)) {
+        cur.productiveHires += 1;
+      }
+    }
     sourceMap.set(src, cur);
   }
   const sourceBreakdown: HrSourceBreakdown[] = Array.from(sourceMap.entries())
-    .map(([source, s]) => ({
-      source,
-      candidates: s.candidates,
-      interviews: s.interviews,
-      hires: s.hires,
-      noShows: s.noShows,
-      hireRatePct: s.candidates > 0 ? Math.round((s.hires / s.candidates) * 1000) / 10 : 0,
-      noShowRatePct: s.interviews > 0 ? Math.round((s.noShows / s.interviews) * 1000) / 10 : 0,
-    }))
-    .sort((a, b) => b.hires - a.hires || b.candidates - a.candidates);
+    .map(([source, s]) => {
+      const spend = Math.round(spendBySource.get(source) || 0);
+      return {
+        source,
+        candidates: s.candidates,
+        interviews: s.interviews,
+        hires: s.hires,
+        noShows: s.noShows,
+        retainedHires: s.retainedHires,
+        productiveHires: s.productiveHires,
+        hireRatePct: s.candidates > 0 ? Math.round((s.hires / s.candidates) * 1000) / 10 : 0,
+        noShowRatePct: s.interviews > 0 ? Math.round((s.noShows / s.interviews) * 1000) / 10 : 0,
+        totalSpendInr: spend,
+        costPerHire: spend > 0 && s.hires > 0 ? Math.round(spend / s.hires) : null,
+        costPerRetainedHire:
+          spend > 0 && s.retainedHires > 0 ? Math.round(spend / s.retainedHires) : null,
+      };
+    })
+    .sort((a, b) => b.hires - a.hires || b.totalSpendInr - a.totalSpendInr || b.candidates - a.candidates);
+
+  const costPerHire: HrCostPerHireAnalytics = {
+    totalSpendInr: Math.round(totalSpendInr),
+    thisMonthSpendInr: Math.round(thisMonthSpendInr),
+    overallCostPerHire:
+      totalSpendInr > 0 && hiredCandidates.length > 0
+        ? Math.round(totalSpendInr / hiredCandidates.length)
+        : null,
+    costPerRetainedHire:
+      totalSpendInr > 0 && activeRetainedTotal > 0
+        ? Math.round(totalSpendInr / activeRetainedTotal)
+        : null,
+    costPerProductiveHire:
+      totalSpendInr > 0 && productiveHiresCount > 0
+        ? Math.round(totalSpendInr / productiveHiresCount)
+        : null,
+    costPerInterview:
+      totalSpendInr > 0 && conducted.length > 0
+        ? Math.round(totalSpendInr / conducted.length)
+        : null,
+  };
 
   // Role Breakdown
   const roleMap = new Map<
@@ -848,6 +1169,8 @@ export function computeHrRecruitmentAnalytics(params: {
     roleBreakdown,
     rejectionBreakdown,
     recruiters,
+    probationSurvival,
+    costPerHire,
   };
 }
 

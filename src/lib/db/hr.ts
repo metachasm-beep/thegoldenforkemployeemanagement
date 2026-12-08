@@ -1,6 +1,16 @@
 import { prisma } from '@/lib/prisma';
-import { HrCandidateRecord, HrInterviewRecord } from '@/types';
-import type { HrCandidate, HrInterview } from '@prisma/client';
+import {
+  HrCandidateRecord,
+  HrChannelSpendRecord,
+  HrDailyReportRecord,
+  HrInterviewRecord,
+} from '@/types';
+import type {
+  HrCandidate,
+  HrChannelSpend,
+  HrDailyReport,
+  HrInterview,
+} from '@prisma/client';
 
 export function serializeHrInterview(row: HrInterview): HrInterviewRecord {
   return {
@@ -89,6 +99,15 @@ export function serializeHrCandidate(
         ? row.managerReviewedAt.toISOString()
         : String(row.managerReviewedAt)
       : null,
+    panNumber: row.panNumber ?? null,
+    aadhaarNumber: row.aadhaarNumber ?? null,
+    bankAccountSummary: row.bankAccountSummary ?? null,
+    signedAgreementUrl: row.signedAgreementUrl ?? null,
+    kycPanVerified: Boolean(row.kycPanVerified),
+    kycAadhaarVerified: Boolean(row.kycAadhaarVerified),
+    kycBankVerified: Boolean(row.kycBankVerified),
+    kycAgreementSigned: Boolean(row.kycAgreementSigned),
+    kycInductionDone: Boolean(row.kycInductionDone),
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
     updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
     interviews: Array.isArray(row.interviews)
@@ -99,6 +118,51 @@ export function serializeHrCandidate(
               b.interviewDateIST.localeCompare(a.interviewDateIST) || b.roundNumber - a.roundNumber
           )
       : [],
+  };
+}
+
+export function serializeHrDailyReport(row: HrDailyReport): HrDailyReportRecord {
+  return {
+    id: row.id,
+    hrEmployeeId: row.hrEmployeeId,
+    reportDate: row.reportDate,
+    deadlineAt: row.deadlineAt instanceof Date ? row.deadlineAt.toISOString() : String(row.deadlineAt),
+    submittedAt:
+      row.submittedAt instanceof Date ? row.submittedAt.toISOString() : String(row.submittedAt),
+    isOnTime: Boolean(row.isOnTime),
+    interviewsTarget: row.interviewsTarget,
+    interviewsConductedCount: row.interviewsConductedCount,
+    shortfallCount: row.shortfallCount,
+    noShowsCount: row.noShowsCount,
+    callsScreenedCount: row.callsScreenedCount,
+    offersExtendedCount: row.offersExtendedCount,
+    hiresClosedCount: row.hiresClosedCount,
+    tomorrowJoinersConfirmed: row.tomorrowJoinersConfirmed,
+    topPipelineWins: row.topPipelineWins || '',
+    sourcingBlockers: row.sourcingBlockers || '',
+    supportNeededFromManagement: row.supportNeededFromManagement || '',
+    managerReviewed: Boolean(row.managerReviewed),
+    managerReviewedById: row.managerReviewedById ?? null,
+    managerReviewedAt: row.managerReviewedAt
+      ? row.managerReviewedAt instanceof Date
+        ? row.managerReviewedAt.toISOString()
+        : String(row.managerReviewedAt)
+      : null,
+    managerRating: row.managerRating ?? null,
+    managerFeedback: row.managerFeedback ?? null,
+  };
+}
+
+export function serializeHrChannelSpend(row: HrChannelSpend): HrChannelSpendRecord {
+  return {
+    id: row.id,
+    month: row.month,
+    source: row.source,
+    amountInr: row.amountInr,
+    notes: row.notes || '',
+    loggedById: row.loggedById,
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
   };
 }
 
@@ -115,6 +179,32 @@ export async function getHrCandidatesWithInterviews(): Promise<HrCandidateRecord
     return rows.map(serializeHrCandidate);
   } catch (err) {
     console.error('Failed to load HR candidates:', err);
+    return [];
+  }
+}
+
+export async function getHrDailyReports(): Promise<HrDailyReportRecord[]> {
+  try {
+    const rows = await prisma.hrDailyReport.findMany({
+      orderBy: [{ reportDate: 'desc' }, { submittedAt: 'desc' }],
+      take: 180,
+    });
+    return rows.map(serializeHrDailyReport);
+  } catch (err) {
+    console.error('Failed to load HR daily reports:', err);
+    return [];
+  }
+}
+
+export async function getHrChannelSpends(): Promise<HrChannelSpendRecord[]> {
+  try {
+    const rows = await prisma.hrChannelSpend.findMany({
+      orderBy: [{ month: 'desc' }, { amountInr: 'desc' }],
+      take: 240,
+    });
+    return rows.map(serializeHrChannelSpend);
+  } catch (err) {
+    console.error('Failed to load HR channel spends:', err);
     return [];
   }
 }

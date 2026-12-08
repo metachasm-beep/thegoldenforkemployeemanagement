@@ -317,7 +317,54 @@ export type HrCandidateRecord = {
   managerFeedback?: string | null;
   managerReviewedById?: string | null;
   managerReviewedAt?: string | null;
+  panNumber?: string | null;
+  aadhaarNumber?: string | null;
+  bankAccountSummary?: string | null;
+  signedAgreementUrl?: string | null;
+  kycPanVerified: boolean;
+  kycAadhaarVerified: boolean;
+  kycBankVerified: boolean;
+  kycAgreementSigned: boolean;
+  kycInductionDone: boolean;
   createdAt: string;
   updatedAt: string;
   interviews: HrInterviewRecord[];
+};
+
+export type HrEodManagerRating = 'EXCEEDS' | 'MEETS' | 'NEEDS_COACHING';
+
+export type HrDailyReportRecord = {
+  id: string;
+  hrEmployeeId: string;
+  reportDate: string; // YYYY-MM-DD IST
+  deadlineAt: string;
+  submittedAt: string;
+  isOnTime: boolean;
+  interviewsTarget: number;
+  interviewsConductedCount: number;
+  shortfallCount: number;
+  noShowsCount: number;
+  callsScreenedCount: number;
+  offersExtendedCount: number;
+  hiresClosedCount: number;
+  tomorrowJoinersConfirmed: number;
+  topPipelineWins: string;
+  sourcingBlockers: string;
+  supportNeededFromManagement: string;
+  managerReviewed: boolean;
+  managerReviewedById?: string | null;
+  managerReviewedAt?: string | null;
+  managerRating?: HrEodManagerRating | string | null;
+  managerFeedback?: string | null;
+};
+
+export type HrChannelSpendRecord = {
+  id: string;
+  month: string; // YYYY-MM IST
+  source: string;
+  amountInr: number;
+  notes: string;
+  loggedById: string;
+  createdAt: string;
+  updatedAt: string;
 };

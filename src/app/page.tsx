@@ -6,7 +6,11 @@ import { getEmployees } from '@/lib/db/employees';
 import { getLeads } from '@/lib/db/leads';
 import { getSystemSettings } from '@/lib/db/settings';
 import { buildHiringRecords } from '@/lib/db/hiring';
-import { getHrCandidatesWithInterviews } from '@/lib/db/hr';
+import {
+  getHrCandidatesWithInterviews,
+  getHrChannelSpends,
+  getHrDailyReports,
+} from '@/lib/db/hr';
 import { toIstDateKey } from '@/lib/hiringMetrics';
 import { generateSalaryReport } from '@/lib/payroll';
 import ManagerView from './components/ManagerView';
@@ -79,6 +83,8 @@ export default async function Home() {
     closerDailyReportsRaw,
     closerWorkSessionsRaw,
     hrCandidates,
+    hrDailyReports,
+    hrChannelSpends,
   ] = await Promise.all([
     getEmployees(),
     getLeads(),
@@ -168,6 +174,8 @@ export default async function Home() {
           .catch(() => [])
       : Promise.resolve([]),
     isManager ? getHrCandidatesWithInterviews() : Promise.resolve([]),
+    isManager ? getHrDailyReports() : Promise.resolve([]),
+    isManager ? getHrChannelSpends() : Promise.resolve([]),
   ]);
 
   const auditLogs = auditLogsRes.data;
@@ -334,8 +342,12 @@ export default async function Home() {
             auditLogs={auditLogs}
             hiringRecords={hiringRecords}
             hrCandidates={hrCandidates}
+            hrDailyReports={hrDailyReports}
+            hrChannelSpends={hrChannelSpends}
             todayIST={todayIST}
             isHR={isHR}
+            currentUserId={loggedInEmployeeId || ''}
+            currentUserName={(session.user as { name?: string }).name || userEmail || 'Team'}
             currentUserRole={role}
             todayCloserAssignments={todayCloserAssignments}
             customFieldDefs={customFields}

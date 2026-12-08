@@ -397,6 +397,15 @@ model HrCandidate {
   managerFeedback      String?       @db.Text
   managerReviewedById  String?
   managerReviewedAt    DateTime?
+  panNumber            String?
+  aadhaarNumber        String?
+  bankAccountSummary   String?
+  signedAgreementUrl   String?
+  kycPanVerified       Boolean       @default(false)
+  kycAadhaarVerified   Boolean       @default(false)
+  kycBankVerified      Boolean       @default(false)
+  kycAgreementSigned   Boolean       @default(false)
+  kycInductionDone     Boolean       @default(false)
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
 
@@ -441,4 +450,46 @@ model HrInterview {
   @@index([interviewerId, interviewDateIST])
   @@index([interviewDateIST])
   @@index([outcome])
+}
+
+model HrDailyReport {
+  id                          String    @id @default(uuid())
+  hrEmployeeId                String
+  reportDate                  String
+  deadlineAt                  DateTime
+  submittedAt                 DateTime  @default(now())
+  isOnTime                    Boolean   @default(true)
+  interviewsTarget            Int       @default(8)
+  interviewsConductedCount    Int       @default(0)
+  shortfallCount              Int       @default(0)
+  noShowsCount                Int       @default(0)
+  callsScreenedCount          Int       @default(0)
+  offersExtendedCount         Int       @default(0)
+  hiresClosedCount            Int       @default(0)
+  tomorrowJoinersConfirmed    Int       @default(0)
+  topPipelineWins             String    @default("") @db.Text
+  sourcingBlockers            String    @default("") @db.Text
+  supportNeededFromManagement String    @default("") @db.Text
+  managerReviewed             Boolean   @default(false)
+  managerReviewedById         String?
+  managerReviewedAt           DateTime?
+  managerRating               String?
+  managerFeedback             String?   @db.Text
+
+  @@unique([hrEmployeeId, reportDate])
+  @@index([reportDate])
+}
+
+model HrChannelSpend {
+  id         String   @id @default(uuid())
+  month      String
+  source     String
+  amountInr  Float    @default(0)
+  notes      String   @default("") @db.Text
+  loggedById String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([month, source])
+  @@index([month])
 }

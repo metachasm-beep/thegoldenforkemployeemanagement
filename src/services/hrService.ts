@@ -10,11 +10,20 @@ import {
 } from './core';
 import { toIstDateKey } from '@/lib/hiringMetrics';
 import {
+  HR_DAILY_INTERVIEW_BENCHMARK,
+  canHrOnboardCandidate,
+  computeHrDailyEodSnapshot,
   computeOverallScore,
+  getHrEodDeadlineUtc,
   getRoleCompensationDefaults,
   suggestStageFromOutcome,
 } from '@/lib/hrRecruitment';
-import { serializeHrCandidate, serializeHrInterview } from '@/lib/db/hr';
+import {
+  serializeHrCandidate,
+  serializeHrChannelSpend,
+  serializeHrDailyReport,
+  serializeHrInterview,
+} from '@/lib/db/hr';
 
 function parseOptionalNumber(val: unknown): number | null {
   if (val === undefined || val === null || val === '') return null;
@@ -401,6 +410,15 @@ export type UpdateHrCandidateInput = {
   nextFollowUpDate?: string | null;
   tags?: string[];
   notes?: string;
+  panNumber?: string | null;
+  aadhaarNumber?: string | null;
+  bankAccountSummary?: string | null;
+  signedAgreementUrl?: string | null;
+  kycPanVerified?: boolean;
+  kycAadhaarVerified?: boolean;
+  kycBankVerified?: boolean;
+  kycAgreementSigned?: boolean;
+  kycInductionDone?: boolean;
 };
 
 export async function updateHrCandidateAction(input: UpdateHrCandidateInput) {
@@ -471,6 +489,27 @@ export async function updateHrCandidateAction(input: UpdateHrCandidateInput) {
       data.tags = input.tags.map((t) => t.trim()).filter(Boolean);
     }
     if (input.notes !== undefined) data.notes = input.notes.trim();
+    if (input.panNumber !== undefined) data.panNumber = input.panNumber?.trim().toUpperCase() || null;
+    if (input.aadhaarNumber !== undefined) {
+      data.aadhaarNumber = input.aadhaarNumber?.replace(/\s+/g, '').trim() || null;
+    }
+    if (input.bankAccountSummary !== undefined) {
+      data.bankAccountSummary = input.bankAccountSummary?.trim() || null;
+    }
+    if (input.signedAgreementUrl !== undefined) {
+      data.signedAgreementUrl = input.signedAgreementUrl?.trim() || null;
+    }
+    if (input.kycPanVerified !== undefined) data.kycPanVerified = Boolean(input.kycPanVerified);
+    if (input.kycAadhaarVerified !== undefined) {
+      data.kycAadhaarVerified = Boolean(input.kycAadhaarVerified);
+    }
+    if (input.kycBankVerified !== undefined) data.kycBankVerified = Boolean(input.kycBankVerified);
+    if (input.kycAgreementSigned !== undefined) {
+      data.kycAgreementSigned = Boolean(input.kycAgreementSigned);
+    }
+    if (input.kycInductionDone !== undefined) {
+      data.kycInductionDone = Boolean(input.kycInductionDone);
+    }
 
     if (becameOffered && !existing.offerExtendedAt) {
       data.offerExtendedAt = now;
@@ -764,6 +803,17 @@ export async function onboardCandidateToEmployeeAction(input: {
       return { success: false, error: 'This candidate is already onboarded in the Team Directory.' };
     }
 
+    // Feature 3: Enforce Manager/COO pre-hire approval gate for Closer & Team Lead roles
+    const gate = canHrOnboardCandidate(candidate, user.role, requestedRole);
+    if (!gate.allowed) {
+      return {
+        success: false,
+        error:
+          gate.reason ||
+          'Manager or COO approval is required before onboarding this high-base role.',
+      };
+    }
+
     const defaults = getRoleCompensationDefaults(requestedRole);
     const todayIST = toIstDateKey(new Date());
     const now = new Date();
@@ -780,6 +830,8 @@ export async function onboardCandidateToEmployeeAction(input: {
         target: Number(input.target) || defaults.target,
         probationDuration: Number(input.probationDuration) || defaults.probationDuration,
         managerId: input.managerId?.trim() || null,
+        panNumber: candidate.panNumber || null,
+        aadhaarNumber: candidate.aadhaarNumber || null,
         isProbation: false,
         failedMonths: 0,
         penalty: 0,
@@ -787,10 +839,12 @@ export async function onboardCandidateToEmployeeAction(input: {
           phone: candidate.phone,
           hrCandidateId: candidate.id,
           hiredSource: candidate.source,
+          bankAccountSummary: candidate.bankAccountSummary || undefined,
         },
       },
     });
 
+    const isLeadershipActor = user.role === 'Manager' || user.role === 'COO';
     const updatedCandidate = await prisma.hrCandidate.update({
       where: { id: candidate.id },
       data: {
@@ -803,6 +857,16 @@ export async function onboardCandidateToEmployeeAction(input: {
         hiredDateIST: candidate.hiredDateIST || todayIST,
         hiredById: candidate.hiredById || user.employeeId,
         offerExtendedAt: candidate.offerExtendedAt || now,
+        managerReviewStatus:
+          isLeadershipActor && candidate.managerReviewStatus !== 'APPROVED'
+            ? 'APPROVED'
+            : candidate.managerReviewStatus,
+        managerReviewedById:
+          isLeadershipActor && !candidate.managerReviewedById
+            ? user.employeeId
+            : candidate.managerReviewedById,
+        managerReviewedAt:
+          isLeadershipActor && !candidate.managerReviewedAt ? now : candidate.managerReviewedAt,
       },
       include: {
         interviews: {
@@ -878,8 +942,295 @@ export async function deleteHrCandidateAction(candidateId: string) {
     revalidatePath('/hr');
     revalidatePath('/');
     return { success: true };
-  } catch (e: any) {
+  } catch (e: unknown) {
     console.error('deleteHrCandidateAction failed:', e);
-    return { success: false, error: e?.message || 'Failed to delete candidate.' };
+    return {
+      success: false,
+      error: e instanceof Error ? e.message : 'Failed to delete candidate.',
+    };
+  }
+}
+
+// ============================================================
+// FEATURE 3: HR REQUEST MANAGER APPROVAL FOR HIGH-BASE ROLES
+// ============================================================
+
+export async function requestManagerApprovalForCandidateAction(candidateId: string, note?: string) {
+  const user = await requireManagerOrHR();
+
+  try {
+    const existing = await prisma.hrCandidate.findUnique({ where: { id: candidateId } });
+    if (!existing) return { success: false, error: 'Candidate not found.' };
+
+    const updated = await prisma.hrCandidate.update({
+      where: { id: existing.id },
+      data: {
+        managerReviewStatus: 'NEEDS_REVIEW',
+        notes: note?.trim()
+          ? `${existing.notes ? existing.notes + '\n' : ''}[Approval Request]: ${note.trim()}`
+          : existing.notes,
+      },
+      include: {
+        interviews: {
+          orderBy: [{ interviewDateIST: 'desc' }, { roundNumber: 'desc' }],
+        },
+      },
+    });
+
+    await logAction('HR_APPROVAL_REQUESTED', {
+      candidateId: updated.id,
+      fullName: updated.fullName,
+      roleApplied: updated.roleApplied,
+    });
+
+    await notifyManagersAndCoo(
+      `🔐 ${user.name || 'HR'} requested pre-hire approval to onboard ${updated.fullName} as ${updated.roleApplied}.`,
+      '/hr',
+      user.employeeId
+    );
+
+    revalidatePath('/hr');
+    revalidatePath('/');
+    return { success: true, candidate: serializeHrCandidate(updated) };
+  } catch (e: unknown) {
+    console.error('requestManagerApprovalForCandidateAction failed:', e);
+    return {
+      success: false,
+      error: e instanceof Error ? e.message : 'Failed to request Manager approval.',
+    };
+  }
+}
+
+// ============================================================
+// FEATURE 1: HR DAILY INTERVIEW QUOTA & EOD REPORT
+// ============================================================
+
+export async function submitHrDailyReportAction(input: {
+  reportDate?: string;
+  interviewsTarget?: number | string;
+  callsScreenedCount?: number | string;
+  tomorrowJoinersConfirmed?: number | string;
+  topPipelineWins?: string;
+  sourcingBlockers?: string;
+  supportNeededFromManagement?: string;
+}) {
+  const user = await requireManagerOrHR();
+
+  try {
+    const now = new Date();
+    const reportDate = input.reportDate?.trim() || toIstDateKey(now);
+    const deadlineAt = getHrEodDeadlineUtc(reportDate);
+    const isOnTime = now.getTime() <= deadlineAt.getTime();
+    const interviewsTarget = Math.max(
+      1,
+      Number(input.interviewsTarget) || HR_DAILY_INTERVIEW_BENCHMARK
+    );
+
+    const allCandidatesRaw = await prisma.hrCandidate.findMany({
+      include: { interviews: true },
+    });
+    const allCandidates = allCandidatesRaw.map(serializeHrCandidate);
+    const snapshot = computeHrDailyEodSnapshot({
+      candidates: allCandidates,
+      hrEmployeeId: user.employeeId,
+      dateKeyIST: reportDate,
+      dailyTarget: interviewsTarget,
+    });
+
+    const saved = await prisma.hrDailyReport.upsert({
+      where: {
+        hrEmployeeId_reportDate: {
+          hrEmployeeId: user.employeeId,
+          reportDate,
+        },
+      },
+      create: {
+        hrEmployeeId: user.employeeId,
+        reportDate,
+        deadlineAt,
+        submittedAt: now,
+        isOnTime,
+        interviewsTarget,
+        interviewsConductedCount: snapshot.interviewsConductedCount,
+        shortfallCount: snapshot.shortfallCount,
+        noShowsCount: snapshot.noShowsCount,
+        callsScreenedCount: Math.max(0, Number(input.callsScreenedCount) || 0),
+        offersExtendedCount: snapshot.offersExtendedCount,
+        hiresClosedCount: snapshot.hiresClosedCount,
+        tomorrowJoinersConfirmed:
+          input.tomorrowJoinersConfirmed !== undefined && input.tomorrowJoinersConfirmed !== ''
+            ? Math.max(0, Number(input.tomorrowJoinersConfirmed) || 0)
+            : snapshot.expectedJoinersTomorrow,
+        topPipelineWins: String(input.topPipelineWins || '').trim(),
+        sourcingBlockers: String(input.sourcingBlockers || '').trim(),
+        supportNeededFromManagement: String(input.supportNeededFromManagement || '').trim(),
+      },
+      update: {
+        submittedAt: now,
+        isOnTime,
+        interviewsTarget,
+        interviewsConductedCount: snapshot.interviewsConductedCount,
+        shortfallCount: snapshot.shortfallCount,
+        noShowsCount: snapshot.noShowsCount,
+        callsScreenedCount: Math.max(0, Number(input.callsScreenedCount) || 0),
+        offersExtendedCount: snapshot.offersExtendedCount,
+        hiresClosedCount: snapshot.hiresClosedCount,
+        tomorrowJoinersConfirmed:
+          input.tomorrowJoinersConfirmed !== undefined && input.tomorrowJoinersConfirmed !== ''
+            ? Math.max(0, Number(input.tomorrowJoinersConfirmed) || 0)
+            : snapshot.expectedJoinersTomorrow,
+        topPipelineWins: String(input.topPipelineWins || '').trim(),
+        sourcingBlockers: String(input.sourcingBlockers || '').trim(),
+        supportNeededFromManagement: String(input.supportNeededFromManagement || '').trim(),
+      },
+    });
+
+    await logAction('HR_EOD_REPORT_SUBMITTED', {
+      reportId: saved.id,
+      reportDate: saved.reportDate,
+      interviewsConducted: saved.interviewsConductedCount,
+      interviewsTarget: saved.interviewsTarget,
+      shortfallCount: saved.shortfallCount,
+      hiresClosed: saved.hiresClosedCount,
+      isOnTime: saved.isOnTime,
+    });
+
+    const shortfallBadge =
+      saved.shortfallCount > 0 ? ` (Shortfall: -${saved.shortfallCount} vs quota)` : ' (Quota Met!)';
+    await notifyManagersAndCoo(
+      `📋 ${user.name || 'HR'} submitted HR EOD (${reportDate}): ${saved.interviewsConductedCount}/${saved.interviewsTarget} interviews, ${saved.hiresClosedCount} hires${shortfallBadge}`,
+      '/hr',
+      user.employeeId
+    );
+
+    revalidatePath('/hr');
+    revalidatePath('/');
+    return { success: true, report: serializeHrDailyReport(saved) };
+  } catch (e: unknown) {
+    console.error('submitHrDailyReportAction failed:', e);
+    return {
+      success: false,
+      error: e instanceof Error ? e.message : 'Failed to submit HR EOD report.',
+    };
+  }
+}
+
+export async function reviewHrDailyReportAction(input: {
+  reportId: string;
+  managerRating: 'EXCEEDS' | 'MEETS' | 'NEEDS_COACHING';
+  managerFeedback?: string;
+}) {
+  const user = await requireManagerOrCOO();
+
+  try {
+    const existing = await prisma.hrDailyReport.findUnique({ where: { id: input.reportId } });
+    if (!existing) return { success: false, error: 'HR EOD report not found.' };
+
+    const updated = await prisma.hrDailyReport.update({
+      where: { id: existing.id },
+      data: {
+        managerReviewed: true,
+        managerReviewedById: user.employeeId,
+        managerReviewedAt: new Date(),
+        managerRating: input.managerRating,
+        managerFeedback: input.managerFeedback?.trim() || null,
+      },
+    });
+
+    await logAction('HR_EOD_REPORT_REVIEWED', {
+      reportId: updated.id,
+      reportDate: updated.reportDate,
+      managerRating: updated.managerRating,
+    });
+
+    if (existing.hrEmployeeId && existing.hrEmployeeId !== user.employeeId) {
+      await createNotification(
+        existing.hrEmployeeId,
+        `✅ ${user.name || user.role} reviewed your HR EOD (${updated.reportDate}) — Rating: ${updated.managerRating}`,
+        '/hr'
+      );
+    }
+
+    revalidatePath('/hr');
+    revalidatePath('/');
+    return { success: true, report: serializeHrDailyReport(updated) };
+  } catch (e: unknown) {
+    console.error('reviewHrDailyReportAction failed:', e);
+    return {
+      success: false,
+      error: e instanceof Error ? e.message : 'Failed to review HR EOD report.',
+    };
+  }
+}
+
+// ============================================================
+// FEATURE 6: JOB-BOARD / CHANNEL SPEND TRACKING (COST-PER-HIRE)
+// ============================================================
+
+export async function upsertHrChannelSpendAction(input: {
+  month: string; // YYYY-MM
+  source: string;
+  amountInr: number | string;
+  notes?: string;
+}) {
+  const user = await requireManagerOrHR();
+
+  const month = String(input.month || '').trim();
+  const source = String(input.source || '').trim();
+  const amountInr = Number(input.amountInr);
+
+  if (!/^\d{4}-\d{2}$/.test(month) || !source || Number.isNaN(amountInr) || amountInr < 0) {
+    return { success: false, error: 'Valid month (YYYY-MM), channel, and non-negative ₹ amount are required.' };
+  }
+
+  try {
+    const saved = await prisma.hrChannelSpend.upsert({
+      where: { month_source: { month, source } },
+      create: {
+        month,
+        source,
+        amountInr,
+        notes: String(input.notes || '').trim(),
+        loggedById: user.employeeId,
+      },
+      update: {
+        amountInr,
+        notes: String(input.notes || '').trim(),
+        loggedById: user.employeeId,
+      },
+    });
+
+    await logAction('HR_CHANNEL_SPEND_LOGGED', {
+      month: saved.month,
+      source: saved.source,
+      amountInr: saved.amountInr,
+    });
+
+    revalidatePath('/hr');
+    revalidatePath('/');
+    return { success: true, spend: serializeHrChannelSpend(saved) };
+  } catch (e: unknown) {
+    console.error('upsertHrChannelSpendAction failed:', e);
+    return {
+      success: false,
+      error: e instanceof Error ? e.message : 'Failed to save channel spend.',
+    };
+  }
+}
+
+export async function deleteHrChannelSpendAction(spendId: string) {
+  await requireManagerOrHR();
+
+  try {
+    await prisma.hrChannelSpend.delete({ where: { id: spendId } });
+    revalidatePath('/hr');
+    revalidatePath('/');
+    return { success: true };
+  } catch (e: unknown) {
+    console.error('deleteHrChannelSpendAction failed:', e);
+    return {
+      success: false,
+      error: e instanceof Error ? e.message : 'Failed to delete channel spend.',
+    };
   }
 }

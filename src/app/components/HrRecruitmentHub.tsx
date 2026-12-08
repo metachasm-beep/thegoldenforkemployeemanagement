@@ -1,7 +1,13 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Employee, HrCandidateRecord, Lead } from '@/types';
+import {
+  Employee,
+  HrCandidateRecord,
+  HrChannelSpendRecord,
+  HrDailyReportRecord,
+  Lead,
+} from '@/types';
 import {
   DEFAULT_HR_CANDIDATE_FILTERS,
   DEFAULT_HR_INTERVIEW_FILTERS,
@@ -17,18 +23,25 @@ import {
   HrDatePreset,
   HrInterviewFilterState,
   HrInterviewSortOption,
+  canHrOnboardCandidate,
+  computeCandidateKycProgress,
   computeHrRecruitmentAnalytics,
   filterAndSortHrCandidates,
   filterAndSortHrInterviews,
   flattenCandidateInterviews,
   getCandidateLatestRating,
 } from '@/lib/hrRecruitment';
+import { buildHrReminderTemplates } from '@/lib/hrReminders';
+import { downloadCandidateOfferLetterPdf } from '@/lib/hrOfferLetterPdf';
+import { requestManagerApprovalForCandidateAction } from '@/services/hrService';
+import { toast } from 'sonner';
 import {
   CandidateDetailModal,
   OnboardCandidateModal,
   QuickLogInterviewModal,
 } from './HrModals';
 import { HrFunnelAnalyticsPanel, HrTeamQualityPanel } from './HrAnalyticsTabs';
+import HrEodReportTab from './HrEodReportTab';
 import {
   Plus,
   UserPlus,
@@ -47,15 +60,19 @@ import {
   Award,
   Users,
   ClipboardList,
+  ClipboardCheck,
   LayoutGrid,
   Table as TableIcon,
   RotateCcw,
   FileText,
+  FileDown,
   Eye,
   Briefcase,
+  Lock,
+  Send,
 } from 'lucide-react';
 
-type HubTab = 'interviews' | 'candidates' | 'hires' | 'analytics' | 'team';
+type HubTab = 'interviews' | 'candidates' | 'hires' | 'eod' | 'analytics' | 'team';
 
 const DATE_PRESETS: { value: HrDatePreset; label: string }[] = [
   { value: 'all', label: 'All Dates' },
@@ -89,18 +106,28 @@ function downloadCsv(filename: string, headers: string[], rows: unknown[][]) {
 
 export default function HrRecruitmentHub({
   initialCandidates,
+  initialDailyReports = [],
+  initialChannelSpends = [],
   employees,
   leads,
+  currentUserId = '',
+  currentUserName = 'HR Team',
   currentUserRole,
   todayIST,
 }: {
   initialCandidates: HrCandidateRecord[];
+  initialDailyReports?: HrDailyReportRecord[];
+  initialChannelSpends?: HrChannelSpendRecord[];
   employees: Employee[];
   leads: Lead[];
+  currentUserId?: string;
+  currentUserName?: string;
   currentUserRole: string;
   todayIST: string;
 }) {
   const [candidates, setCandidates] = useState<HrCandidateRecord[]>(initialCandidates);
+  const [dailyReports, setDailyReports] = useState<HrDailyReportRecord[]>(initialDailyReports);
+  const [channelSpends, setChannelSpends] = useState<HrChannelSpendRecord[]>(initialChannelSpends);
   const [activeTab, setActiveTab] = useState<HubTab>('interviews');
   const [candidateViewMode, setCandidateViewMode] = useState<'table' | 'board'>('table');
 
@@ -149,9 +176,38 @@ export default function HrRecruitmentHub({
   }, [leads]);
 
   const analytics = useMemo(
-    () => computeHrRecruitmentAnalytics({ candidates, employees, leads }),
-    [candidates, employees, leads]
+    () => computeHrRecruitmentAnalytics({ candidates, employees, leads, channelSpends }),
+    [candidates, employees, leads, channelSpends]
   );
+
+  const unreviewedEodCount = useMemo(
+    () => dailyReports.filter((r) => !r.managerReviewed).length,
+    [dailyReports]
+  );
+
+  function upsertDailyReport(rep: HrDailyReportRecord) {
+    setDailyReports((prev) => {
+      const idx = prev.findIndex((r) => r.id === rep.id);
+      if (idx === -1) return [rep, ...prev];
+      const next = [...prev];
+      next[idx] = rep;
+      return next;
+    });
+  }
+
+  function upsertChannelSpend(sp: HrChannelSpendRecord) {
+    setChannelSpends((prev) => {
+      const idx = prev.findIndex((x) => x.id === sp.id);
+      if (idx === -1) return [sp, ...prev];
+      const next = [...prev];
+      next[idx] = sp;
+      return next;
+    });
+  }
+
+  function removeChannelSpend(spendId: string) {
+    setChannelSpends((prev) => prev.filter((x) => x.id !== spendId));
+  }
 
   const allInterviewRows = useMemo(() => flattenCandidateInterviews(candidates), [candidates]);
 
@@ -493,8 +549,14 @@ export default function HrRecruitmentHub({
               icon: CheckCircle2,
             },
             {
+              id: 'eod' as const,
+              label: 'Daily EOD & Quota',
+              badge: isLeadership ? unreviewedEodCount : dailyReports.length,
+              icon: ClipboardCheck,
+            },
+            {
               id: 'analytics' as const,
-              label: 'Funnel & Source ROI',
+              label: 'Funnel, ROI & Survival',
               icon: BarChart3,
             },
             {
@@ -900,6 +962,31 @@ export default function HrRecruitmentHub({
                         </td>
                         <td className="py-3 pl-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            {(() => {
+                              const templates = buildHrReminderTemplates({
+                                candidate: iv.candidate,
+                                hrName: currentUserName,
+                                interviewDate: iv.interviewDateIST,
+                              });
+                              const targetId =
+                                iv.outcome === 'NO_SHOW'
+                                  ? 'no_show_reschedule'
+                                  : iv.outcome === 'PENDING'
+                                  ? 'same_day_reminder'
+                                  : 'interview_invite';
+                              const tmpl = templates.find((t) => t.id === targetId);
+                              return tmpl?.whatsappUrl ? (
+                                <a
+                                  href={tmpl.whatsappUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
+                                  title={`WhatsApp: ${tmpl.shortLabel}`}
+                                >
+                                  <Send size={12} />
+                                </a>
+                              ) : null;
+                            })()}
                             <button
                               type="button"
                               onClick={() => setSelectedCandidateId(iv.candidateId)}
@@ -1534,6 +1621,7 @@ export default function HrRecruitmentHub({
                     <th className="py-2.5 px-3">Stage &amp; Hired Date</th>
                     <th className="py-2.5 px-3">Offered CTC</th>
                     <th className="py-2.5 px-3">Expected Joining</th>
+                    <th className="py-2.5 px-3">KYC Checklist</th>
                     <th className="py-2.5 px-3">Hired By (HR)</th>
                     <th className="py-2.5 px-3">Post-Hire CRM Performance</th>
                     <th className="py-2.5 pl-3 text-right">Action</th>
@@ -1552,6 +1640,14 @@ export default function HrRecruitmentHub({
                       !c.onboardedEmployeeId &&
                       c.expectedJoiningDate &&
                       c.expectedJoiningDate <= todayIST;
+                    const kyc = computeCandidateKycProgress(c);
+                    const gate = canHrOnboardCandidate(c, currentUserRole);
+                    const offerWa = buildHrReminderTemplates({
+                      candidate: c,
+                      hrName: currentUserName,
+                    }).find((t) =>
+                      t.id === (c.stage === 'HIRED' ? 'joining_day_welcome' : 'offer_kyc_request')
+                    )?.whatsappUrl;
 
                     return (
                       <tr key={c.id} className="hover:bg-gray-50/70 dark:hover:bg-gray-800/40">
@@ -1603,6 +1699,20 @@ export default function HrRecruitmentHub({
                             <div className="text-[10px] text-gray-500">{c.joiningStatus}</div>
                           )}
                         </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCandidateId(c.id)}
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              kyc.completed === kyc.total
+                                ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800'
+                                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                            }`}
+                            title={kyc.missing.length ? `Missing: ${kyc.missing.join(', ')}` : 'All KYC Complete'}
+                          >
+                            <ClipboardCheck size={11} /> {kyc.completed}/{kyc.total} KYC
+                          </button>
+                        </td>
                         <td className="py-3 px-3 font-semibold text-gray-700 dark:text-gray-300">
                           {empMap.get(c.hiredById || c.ownerHrId)?.name || 'HR'}
                         </td>
@@ -1630,23 +1740,73 @@ export default function HrRecruitmentHub({
                           )}
                         </td>
                         <td className="py-3 pl-3 text-right whitespace-nowrap">
-                          {!c.onboardedEmployeeId ? (
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setOnboardCandidateId(c.id)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs"
+                              onClick={() => {
+                                downloadCandidateOfferLetterPdf({
+                                  candidate: c,
+                                  hrName: currentUserName,
+                                  issueDateIST: todayIST,
+                                });
+                                toast.success('Offer PDF downloaded!');
+                              }}
+                              className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 hover:bg-amber-100"
+                              title="Download Offer Letter PDF"
                             >
-                              <UserPlus size={12} /> Onboard to CRM
+                              <FileDown size={13} />
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedCandidateId(c.id)}
-                              className="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 font-bold"
-                            >
-                              Dossier
-                            </button>
-                          )}
+                            {offerWa && (
+                              <a
+                                href={offerWa}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
+                                title="Send WhatsApp Offer / Welcome Reminder"
+                              >
+                                <Send size={12} />
+                              </a>
+                            )}
+                            {!c.onboardedEmployeeId ? (
+                              gate.allowed ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setOnboardCandidateId(c.id)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs"
+                                >
+                                  <UserPlus size={12} /> Onboard
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await requestManagerApprovalForCandidateAction(c.id);
+                                    if (!res.success || !res.candidate) {
+                                      toast.error(res.error || 'Failed to request approval.');
+                                    } else {
+                                      upsertCandidate(res.candidate);
+                                      toast.success('Manager pre-hire approval requested!');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 font-bold"
+                                  title={gate.reason}
+                                >
+                                  <Lock size={11} />
+                                  {c.managerReviewStatus === 'NEEDS_REVIEW'
+                                    ? 'Pending Approval'
+                                    : 'Req. Approval'}
+                                </button>
+                              )
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCandidateId(c.id)}
+                                className="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 font-bold"
+                              >
+                                Dossier
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1659,12 +1819,34 @@ export default function HrRecruitmentHub({
       )}
 
       {/* ============================================================ */}
-      {/* TAB 4: FUNNEL & SOURCE ROI ANALYTICS                         */}
+      {/* TAB 4: DAILY EOD REPORT & QUOTA (FEATURE 1)                  */}
       {/* ============================================================ */}
-      {activeTab === 'analytics' && <HrFunnelAnalyticsPanel analytics={analytics} />}
+      {activeTab === 'eod' && (
+        <HrEodReportTab
+          candidates={candidates}
+          employees={employees}
+          dailyReports={dailyReports}
+          currentUserId={currentUserId}
+          currentUserRole={currentUserRole}
+          todayIST={todayIST}
+          onReportSaved={upsertDailyReport}
+        />
+      )}
 
       {/* ============================================================ */}
-      {/* TAB 5: HR TEAM & QUALITY OF HIRE                             */}
+      {/* TAB 5: FUNNEL, SOURCE ROI, SURVIVAL & COST-PER-HIRE          */}
+      {/* ============================================================ */}
+      {activeTab === 'analytics' && (
+        <HrFunnelAnalyticsPanel
+          analytics={analytics}
+          channelSpends={channelSpends}
+          onSpendSaved={upsertChannelSpend}
+          onSpendDeleted={removeChannelSpend}
+        />
+      )}
+
+      {/* ============================================================ */}
+      {/* TAB 6: HR TEAM & QUALITY OF HIRE                             */}
       {/* ============================================================ */}
       {activeTab === 'team' && <HrTeamQualityPanel analytics={analytics} />}
 
@@ -1690,6 +1872,8 @@ export default function HrRecruitmentHub({
           employees={employees}
           isLeadership={isLeadership}
           currentUserRole={currentUserRole}
+          currentUserName={currentUserName}
+          todayIST={todayIST}
           onClose={() => setSelectedCandidateId(null)}
           onUpdated={upsertCandidate}
           onDeleted={removeCandidate}

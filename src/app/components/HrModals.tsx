@@ -16,17 +16,23 @@ import {
   HR_RECRUITMENT_ROLES,
   HR_REJECTION_REASONS,
   HR_SOURCES,
+  canHrOnboardCandidate,
+  computeCandidateKycProgress,
   computeOverallScore,
   findDuplicateCandidates,
   getRoleCompensationDefaults,
   suggestStageFromOutcome,
 } from '@/lib/hrRecruitment';
+import { getInterviewScriptForRole } from '@/lib/hrInterviewScripts';
+import { buildHrReminderTemplates } from '@/lib/hrReminders';
+import { downloadCandidateOfferLetterPdf } from '@/lib/hrOfferLetterPdf';
 import {
   commentHrInterviewAsManagerAction,
   createCandidateAndInterviewAction,
   deleteHrCandidateAction,
   logHrInterviewAction,
   onboardCandidateToEmployeeAction,
+  requestManagerApprovalForCandidateAction,
   reviewHrCandidateAsManagerAction,
   updateHrCandidateAction,
 } from '@/services/hrService';
@@ -51,6 +57,14 @@ import {
   Loader2,
   Briefcase,
   Sparkles,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Lock,
+  FileDown,
+  Copy,
+  Send,
+  ClipboardCheck,
 } from 'lucide-react';
 
 function ScorePicker({
@@ -160,7 +174,18 @@ export function QuickLogInterviewModal({
   const [strengths, setStrengths] = useState('');
   const [concerns, setConcerns] = useState('');
   const [summaryNotes, setSummaryNotes] = useState('');
+  const [showScriptGuide, setShowScriptGuide] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const scriptRole = useMemo(() => {
+    if (entryMode === 'next_round') {
+      const existing = candidates.find((c) => c.id === selectedCandidateId);
+      return existing?.roleApplied || 'Sales Executive';
+    }
+    return roleApplied || 'Sales Executive';
+  }, [entryMode, candidates, selectedCandidateId, roleApplied]);
+
+  const roleScript = useMemo(() => getInterviewScriptForRole(scriptRole), [scriptRole]);
 
   const duplicates = useMemo(() => {
     if (entryMode === 'next_round') return [];
@@ -652,6 +677,86 @@ export function QuickLogInterviewModal({
           {/* Interview Section (shown for new_interview and next_round) */}
           {entryMode !== 'new_candidate' && (
             <div className="space-y-4 pt-4 border-t border-gray-200 dark:border-gray-800">
+              {/* Feature 7: Collapsible Role-Specific Interview Question Bank & Roleplay Script */}
+              <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowScriptGuide((v) => !v)}
+                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold text-indigo-800 dark:text-indigo-200">
+                    <BookOpen size={14} className="text-indigo-600 dark:text-indigo-400" />
+                    <span>
+                      Interview Script &amp; Roleplay Guide: <strong>{roleScript.role}</strong>
+                    </span>
+                    <span className="hidden sm:inline text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/80 dark:bg-gray-900 text-indigo-600 dark:text-indigo-300">
+                      {roleScript.durationSuggestion}
+                    </span>
+                  </div>
+                  {showScriptGuide ? (
+                    <ChevronUp size={15} className="text-indigo-600" />
+                  ) : (
+                    <ChevronDown size={15} className="text-indigo-600" />
+                  )}
+                </button>
+
+                {showScriptGuide && (
+                  <div className="px-4 pb-4 pt-2 space-y-3 border-t border-indigo-100 dark:border-indigo-900/50 text-xs">
+                    <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50 space-y-1">
+                      <p className="font-bold text-amber-900 dark:text-amber-200">
+                        Live Roleplay Test ({roleScript.headline})
+                      </p>
+                      <p className="text-gray-700 dark:text-gray-300">
+                        <strong>Prompt:</strong> {roleScript.roleplayPrompt.scenario}
+                      </p>
+                      <p className="text-rose-700 dark:text-rose-300">
+                        <strong>Throw This Objection:</strong> {roleScript.roleplayPrompt.objectionToThrow}
+                      </p>
+                      <p className="text-emerald-800 dark:text-emerald-300">
+                        <strong>Passing Bar:</strong> {roleScript.roleplayPrompt.passingCriteria}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                        Core Screening Questions
+                      </p>
+                      {roleScript.questions.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2.5 rounded-xl bg-white dark:bg-gray-900 border border-gray-200/70 dark:border-gray-800 space-y-1"
+                        >
+                          <p className="font-bold text-gray-900 dark:text-white">
+                            Q{idx + 1}. {item.question}
+                          </p>
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                            ✓ Green Flag: {item.goodSignal}
+                          </p>
+                          <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                            ✕ Red Flag: {item.redFlag}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      <div className="p-2 rounded-lg bg-white/80 dark:bg-gray-900">
+                        <strong>Comm:</strong> {roleScript.rubricGuide.communication}
+                      </div>
+                      <div className="p-2 rounded-lg bg-white/80 dark:bg-gray-900">
+                        <strong>Sales:</strong> {roleScript.rubricGuide.salesAptitude}
+                      </div>
+                      <div className="p-2 rounded-lg bg-white/80 dark:bg-gray-900">
+                        <strong>Exp:</strong> {roleScript.rubricGuide.experience}
+                      </div>
+                      <div className="p-2 rounded-lg bg-white/80 dark:bg-gray-900">
+                        <strong>Attitude:</strong> {roleScript.rubricGuide.attitude}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                   {entryMode === 'next_round' ? 'Interview Details & Scorecard' : '2. Interview Details & Scorecard'}
@@ -997,6 +1102,9 @@ export function OnboardCandidateModal({
 
   if (!candidate) return null;
 
+  const gate = canHrOnboardCandidate(candidate, currentUserRole, role);
+  const kyc = computeCandidateKycProgress(candidate);
+
   const availableRoles =
     currentUserRole === 'HR'
       ? ['Sales Executive', 'Part-Time Sales Executive', 'Closer', 'Team Lead']
@@ -1068,6 +1176,29 @@ export function OnboardCandidateModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {/* Feature 3 & 4: Approval Gate Notice + KYC Summary */}
+          {!gate.allowed && gate.needsManagerApproval && (
+            <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+              <Lock size={15} className="text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Manager / COO Pre-Hire Approval Required</p>
+                <p className="opacity-90">{gate.reason}</p>
+              </div>
+            </div>
+          )}
+
+          <div className="p-3 rounded-2xl bg-gray-50 dark:bg-gray-800/50 border border-gray-200/70 dark:border-gray-700 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-gray-700 dark:text-gray-200">
+              Pre-Joining KYC: {kyc.completed}/{kyc.total} ({kyc.percent}%)
+            </span>
+            <span className="text-[11px] text-gray-500">
+              {candidate.panNumber ? `PAN: ${candidate.panNumber}` : 'PAN pending'} •{' '}
+              {candidate.aadhaarNumber
+                ? `Aadhaar: XXXX-${candidate.aadhaarNumber.slice(-4)}`
+                : 'Aadhaar pending'}
+            </span>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="text-xs font-semibold text-gray-600 dark:text-gray-300">
@@ -1189,11 +1320,11 @@ export function OnboardCandidateModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm disabled:opacity-60"
+              disabled={submitting || !gate.allowed}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm disabled:opacity-50"
             >
               {submitting ? <Loader2 size={15} className="animate-spin" /> : <UserPlus size={15} />}
-              Confirm &amp; Onboard to CRM
+              {gate.allowed ? 'Confirm & Onboard to CRM' : 'Locked — Needs Manager Approval'}
             </button>
           </div>
         </form>
@@ -1211,6 +1342,8 @@ export function CandidateDetailModal({
   employees,
   isLeadership,
   currentUserRole,
+  currentUserName,
+  todayIST,
   onClose,
   onUpdated,
   onDeleted,
@@ -1221,6 +1354,8 @@ export function CandidateDetailModal({
   employees: Employee[];
   isLeadership: boolean; // Manager or COO
   currentUserRole: string;
+  currentUserName?: string;
+  todayIST?: string;
   onClose: () => void;
   onUpdated: (candidate: HrCandidateRecord) => void;
   onDeleted: (candidateId: string) => void;
@@ -1239,6 +1374,34 @@ export function CandidateDetailModal({
   const [nextFollowUpDate, setNextFollowUpDate] = useState(candidate?.nextFollowUpDate || '');
   const [notes, setNotes] = useState(candidate?.notes || '');
   const [saving, setSaving] = useState(false);
+
+  // Feature 4: Pre-Joining KYC & Document Checklist
+  const [panNumber, setPanNumber] = useState(candidate?.panNumber || '');
+  const [aadhaarNumber, setAadhaarNumber] = useState(candidate?.aadhaarNumber || '');
+  const [bankAccountSummary, setBankAccountSummary] = useState(
+    candidate?.bankAccountSummary || ''
+  );
+  const [signedAgreementUrl, setSignedAgreementUrl] = useState(
+    candidate?.signedAgreementUrl || ''
+  );
+  const [kycPanVerified, setKycPanVerified] = useState(Boolean(candidate?.kycPanVerified));
+  const [kycAadhaarVerified, setKycAadhaarVerified] = useState(
+    Boolean(candidate?.kycAadhaarVerified)
+  );
+  const [kycBankVerified, setKycBankVerified] = useState(Boolean(candidate?.kycBankVerified));
+  const [kycAgreementSigned, setKycAgreementSigned] = useState(
+    Boolean(candidate?.kycAgreementSigned)
+  );
+  const [kycInductionDone, setKycInductionDone] = useState(Boolean(candidate?.kycInductionDone));
+  const [uploadingAgreement, setUploadingAgreement] = useState(false);
+
+  // Feature 5: Reminders state
+  const [selectedReminderId, setSelectedReminderId] = useState('interview_invite');
+  const [reminderTime, setReminderTime] = useState('');
+  const [reminderMeetLink, setReminderMeetLink] = useState('');
+
+  // Feature 3: Request Manager approval
+  const [requestingApproval, setRequestingApproval] = useState(false);
 
   // Manager review fields
   const [reviewStatus, setReviewStatus] = useState<'NONE' | 'APPROVED' | 'NEEDS_REVIEW' | 'FLAGGED'>(
@@ -1264,6 +1427,61 @@ export function CandidateDetailModal({
   const reviewMeta = HR_MANAGER_REVIEW_STATUSES.find(
     (r) => r.value === candidate.managerReviewStatus
   );
+  const onboardGate = canHrOnboardCandidate(candidate, currentUserRole);
+  const liveKycProgress = computeCandidateKycProgress({
+    ...candidate,
+    kycPanVerified,
+    kycAadhaarVerified,
+    kycBankVerified,
+    kycAgreementSigned,
+    kycInductionDone,
+  });
+  const reminderTemplates = buildHrReminderTemplates({
+    candidate,
+    hrName: currentUserName || ownerEmp?.name || 'HR Team, The Golden Fork',
+    interviewTime: reminderTime || undefined,
+    meetingLink: reminderMeetLink || undefined,
+  });
+  const activeReminder =
+    reminderTemplates.find((t) => t.id === selectedReminderId) || reminderTemplates[0];
+
+  async function handleAgreementUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !candidate) return;
+    setUploadingAgreement(true);
+    try {
+      const safeName = `hr-agreements/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const res = await fetch(`/api/upload?filename=${encodeURIComponent(safeName)}`, {
+        method: 'POST',
+        body: file,
+      });
+      if (!res.ok) throw new Error('Upload failed');
+      const blob = await res.json();
+      setSignedAgreementUrl(blob.url);
+      setKycAgreementSigned(true);
+      toast.success('Signed agreement uploaded! Remember to click Save Updates.');
+    } catch {
+      toast.error('Upload failed. You can also paste an agreement link.');
+    } finally {
+      setUploadingAgreement(false);
+    }
+  }
+
+  async function handleRequestApproval() {
+    if (!candidate) return;
+    setRequestingApproval(true);
+    try {
+      const res = await requestManagerApprovalForCandidateAction(candidate.id);
+      if (!res.success || !res.candidate) {
+        toast.error(res.error || 'Failed to request approval.');
+      } else {
+        toast.success('Manager / COO pre-hire approval requested!');
+        onUpdated(res.candidate);
+      }
+    } finally {
+      setRequestingApproval(false);
+    }
+  }
 
   async function handleSaveDetails() {
     if (!candidate) return;
@@ -1278,11 +1496,20 @@ export function CandidateDetailModal({
         joiningStatus: joiningStatus || null,
         nextFollowUpDate: nextFollowUpDate || null,
         notes,
+        panNumber: panNumber || null,
+        aadhaarNumber: aadhaarNumber || null,
+        bankAccountSummary: bankAccountSummary || null,
+        signedAgreementUrl: signedAgreementUrl || null,
+        kycPanVerified,
+        kycAadhaarVerified,
+        kycBankVerified,
+        kycAgreementSigned,
+        kycInductionDone,
       });
       if (!res.success || !res.candidate) {
         toast.error(res.error || 'Failed to update candidate.');
       } else {
-        toast.success('Candidate updated!');
+        toast.success('Candidate & KYC checklist updated!');
         onUpdated(res.candidate);
       }
     } finally {
@@ -1388,23 +1615,54 @@ export function CandidateDetailModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Feature 2: 1-Click Branded Offer Letter PDF */}
+            <button
+              type="button"
+              onClick={() => {
+                downloadCandidateOfferLetterPdf({
+                  candidate,
+                  hrName: currentUserName || ownerEmp?.name || 'HR Team',
+                  issueDateIST: todayIST,
+                });
+                toast.success('Offer Letter PDF downloaded!');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold shadow-xs"
+            >
+              <FileDown size={13} /> Offer PDF
+            </button>
             <button
               type="button"
               onClick={() => onOpenLogNextRound(candidate)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs"
             >
-              <Plus size={13} /> Log Interview Round
+              <Plus size={13} /> Log Round
             </button>
-            {!candidate.onboardedEmployeeId && (
-              <button
-                type="button"
-                onClick={() => onOpenOnboard(candidate)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
-              >
-                <UserPlus size={13} /> Onboard to CRM
-              </button>
-            )}
+            {!candidate.onboardedEmployeeId &&
+              (onboardGate.allowed ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenOnboard(candidate)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
+                >
+                  <UserPlus size={13} /> Onboard to CRM
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={requestingApproval}
+                  onClick={handleRequestApproval}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-xs font-bold"
+                  title={onboardGate.reason}
+                >
+                  <Lock size={13} />
+                  {candidate.managerReviewStatus === 'NEEDS_REVIEW'
+                    ? 'Awaiting Manager Approval'
+                    : requestingApproval
+                    ? 'Requesting...'
+                    : 'Request Approval to Onboard'}
+                </button>
+              ))}
             <button
               type="button"
               onClick={onClose}
@@ -1559,7 +1817,135 @@ export function CandidateDetailModal({
                 className="mt-1 w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-950 text-xs"
               />
             </div>
-            <div className="flex items-center justify-between pt-1">
+
+            {/* Feature 4: Pre-Joining Document & KYC Checklist */}
+            <div className="pt-3 border-t border-gray-200/80 dark:border-gray-700/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h5 className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                  <ClipboardCheck size={14} /> Pre-Joining Document &amp; KYC Checklist
+                </h5>
+                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300">
+                  {liveKycProgress.completed}/{liveKycProgress.total} Ready ({liveKycProgress.percent}%)
+                </span>
+              </div>
+
+              <div className="w-full h-1.5 rounded-full bg-gray-200 dark:bg-gray-800 overflow-hidden">
+                <div
+                  className="h-full bg-teal-500 rounded-full transition-all"
+                  style={{ width: `${liveKycProgress.percent}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                {[
+                  { label: 'PAN Verified', checked: kycPanVerified, set: setKycPanVerified },
+                  {
+                    label: 'Aadhaar Verified',
+                    checked: kycAadhaarVerified,
+                    set: setKycAadhaarVerified,
+                  },
+                  { label: 'Bank Details', checked: kycBankVerified, set: setKycBankVerified },
+                  {
+                    label: 'Signed Agreement',
+                    checked: kycAgreementSigned,
+                    set: setKycAgreementSigned,
+                  },
+                  { label: 'Induction Done', checked: kycInductionDone, set: setKycInductionDone },
+                ].map((item) => (
+                  <label
+                    key={item.label}
+                    className={`cursor-pointer flex items-center gap-1.5 px-2.5 py-2 rounded-xl border font-semibold transition-colors ${
+                      item.checked
+                        ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-300 dark:border-teal-800 text-teal-800 dark:text-teal-200'
+                        : 'bg-white dark:bg-gray-950 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      onChange={(e) => item.set(e.target.checked)}
+                      className="rounded accent-teal-600"
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-gray-500">
+                    PAN Number (auto-syncs to CRM)
+                  </label>
+                  <input
+                    type="text"
+                    value={panNumber}
+                    onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                    placeholder="ABCDE1234F"
+                    className="mt-1 w-full px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-950 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-gray-500">
+                    Aadhaar Number (masked in PDFs)
+                  </label>
+                  <input
+                    type="text"
+                    value={aadhaarNumber}
+                    onChange={(e) => setAadhaarNumber(e.target.value)}
+                    placeholder="12-digit Aadhaar"
+                    className="mt-1 w-full px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-950 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-gray-500">
+                    Bank / IFSC Summary
+                  </label>
+                  <input
+                    type="text"
+                    value={bankAccountSummary}
+                    onChange={(e) => setBankAccountSummary(e.target.value)}
+                    placeholder="HDFC ••4512 / HDFC0001"
+                    className="mt-1 w-full px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-950 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-gray-500 flex items-center justify-between">
+                    <span>Signed Agreement</span>
+                    <label className="cursor-pointer text-teal-600 dark:text-teal-400 hover:underline font-bold">
+                      {uploadingAgreement ? 'Uploading...' : 'Upload'}
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,image/*"
+                        onChange={handleAgreementUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </label>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      value={signedAgreementUrl}
+                      onChange={(e) => setSignedAgreementUrl(e.target.value)}
+                      placeholder="Uploaded URL..."
+                      className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-950 text-xs"
+                    />
+                    {signedAgreementUrl && (
+                      <a
+                        href={signedAgreementUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-1.5 rounded-lg bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300"
+                        title="Open Signed Agreement"
+                      >
+                        <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
               <button
                 type="button"
                 onClick={handleDelete}
@@ -1575,7 +1961,84 @@ export function CandidateDetailModal({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gray-900 dark:bg-indigo-600 hover:bg-black dark:hover:bg-indigo-700 text-white text-xs font-bold"
               >
                 {saving ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
-                Save Candidate Updates
+                Save Candidate &amp; KYC Updates
+              </button>
+            </div>
+          </div>
+
+          {/* Feature 5: Automated WhatsApp & Email Reminders Bar */}
+          <div className="p-4 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                <Send size={13} /> 1-Click WhatsApp &amp; Email Candidate Reminders
+              </h4>
+              <div className="flex flex-wrap gap-1.5">
+                {reminderTemplates.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSelectedReminderId(t.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                      activeReminder.id === t.id
+                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        : 'bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border border-emerald-200 dark:border-emerald-900'
+                    }`}
+                  >
+                    {t.shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <input
+                type="text"
+                value={reminderTime}
+                onChange={(e) => setReminderTime(e.target.value)}
+                placeholder="Optional time slot (e.g., 3:30 PM IST)"
+                className="px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-gray-950"
+              />
+              <input
+                type="url"
+                value={reminderMeetLink}
+                onChange={(e) => setReminderMeetLink(e.target.value)}
+                placeholder="Optional Google Meet / Video link"
+                className="px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-gray-950"
+              />
+            </div>
+
+            <div className="p-3 rounded-xl bg-white dark:bg-gray-950 border border-emerald-100 dark:border-emerald-900/50 text-[11px] text-gray-700 dark:text-gray-300 whitespace-pre-line max-h-32 overflow-y-auto">
+              {activeReminder.body}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {activeReminder.whatsappUrl && (
+                <a
+                  href={activeReminder.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                >
+                  <Send size={12} /> Send via WhatsApp
+                </a>
+              )}
+              {activeReminder.mailtoUrl && (
+                <a
+                  href={activeReminder.mailtoUrl}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+                >
+                  <Mail size={12} /> Open Email Draft
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(activeReminder.body);
+                  toast.success('Reminder message copied!');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-700 dark:text-gray-200"
+              >
+                <Copy size={12} /> Copy Text
               </button>
             </div>
           </div>

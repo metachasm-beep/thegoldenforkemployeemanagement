@@ -6,7 +6,11 @@ import HrRecruitmentHub from '../components/HrRecruitmentHub';
 import HiringMetricsSection from '../components/HiringMetricsSection';
 import { getEmployees } from '@/lib/db/employees';
 import { getLeads } from '@/lib/db/leads';
-import { getHrCandidatesWithInterviews } from '@/lib/db/hr';
+import {
+  getHrCandidatesWithInterviews,
+  getHrChannelSpends,
+  getHrDailyReports,
+} from '@/lib/db/hr';
 import { getHiringRecords } from '@/lib/db/hiring';
 import { toIstDateKey } from '@/lib/hiringMetrics';
 
@@ -17,13 +21,16 @@ export default async function HrRecruitmentPage() {
   const session = await getServerSession(authOptions);
   if (!session?.user) redirect('/login');
 
-  const role = (session.user as { role?: string }).role || 'Employee';
+  const sessionUser = session.user as { role?: string; employeeId?: string; name?: string; email?: string };
+  const role = sessionUser.role || 'Employee';
   if (role !== 'HR' && role !== 'Manager' && role !== 'COO') {
     redirect('/');
   }
 
-  const [candidates, employees, leads] = await Promise.all([
+  const [candidates, dailyReports, channelSpends, employees, leads] = await Promise.all([
     getHrCandidatesWithInterviews(),
+    getHrDailyReports(),
+    getHrChannelSpends(),
     getEmployees(),
     getLeads(),
   ]);
@@ -35,8 +42,12 @@ export default async function HrRecruitmentPage() {
       <div className="w-full space-y-6 min-w-0">
         <HrRecruitmentHub
           initialCandidates={candidates}
+          initialDailyReports={dailyReports}
+          initialChannelSpends={channelSpends}
           employees={employees}
           leads={leads}
+          currentUserId={sessionUser.employeeId || ''}
+          currentUserName={sessionUser.name || sessionUser.email || 'HR Team'}
           currentUserRole={role}
           todayIST={todayIST}
         />
