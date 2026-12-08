@@ -17,7 +17,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog"
-import { Search, User, FileText, Target, Receipt, Calendar, Loader2 } from 'lucide-react';
+import { Search, User, FileText, Target, Receipt, Calendar, Loader2, Briefcase } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useDebounce } from 'use-debounce';
 
@@ -78,6 +78,7 @@ export function CommandPalette() {
   const employees = results.filter(r => r.type === 'Employee');
   const leads = results.filter(r => r.type === 'Lead');
   const ptos = results.filter(r => r.type === 'PTO Request');
+  const hrCandidates = results.filter(r => r.type === 'HR Candidate');
 
   return (
     <>
@@ -183,6 +184,23 @@ export function CommandPalette() {
                 </CommandGroup>
               )}
               
+              {!isLoading && hrCandidates.length > 0 && (
+                <CommandGroup heading="HR Candidates & Interviews" className="mt-2">
+                  {hrCandidates.map(cand => (
+                    <CommandItem key={cand.id} onSelect={() => runCommand(() => router.push(cand.url))} className="cursor-pointer">
+                      <Briefcase className="mr-3 h-4 w-4 text-indigo-500" />
+                      <div className="flex flex-col">
+                        <span className="font-medium text-slate-900 dark:text-slate-100">{cand.title}</span>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 dark:bg-indigo-900/30 px-1.5 py-0.5 rounded uppercase">{cand.subtitle}</span>
+                          <span className="text-xs text-slate-500">{cand.description}</span>
+                        </div>
+                      </div>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              )}
+
               {!isLoading && ptos.length > 0 && (
                 <CommandGroup heading="PTO & Approvals" className="mt-2">
                   {ptos.map(pto => (

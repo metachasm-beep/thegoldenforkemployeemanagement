@@ -8,13 +8,15 @@ import {
   AuditLog,
   CustomFieldDefinition,
   CloserLeadAssignmentRecord,
+  HrCandidateRecord,
 } from '@/types';
-import { HiringRecord } from '@/lib/hiringMetrics';
+import { HiringRecord, toIstDateKey } from '@/lib/hiringMetrics';
 import { getLeadNetAnnualRevenue, PT_SALES_CONSTANTS } from '@/lib/compensation';
 import LazyManagerDashboard from './LazyManagerDashboard';
 import LeadsBoard from './LeadsBoard';
 import PayrollTable from './PayrollTable';
 import AuditLogsWidget from './AuditLogsWidget';
+import HrRecruitmentHub from './HrRecruitmentHub';
 import {
   Target,
   BarChart3,
@@ -24,6 +26,7 @@ import {
   AlertCircle,
   Users,
   CheckCircle2,
+  Briefcase,
 } from 'lucide-react';
 
 type Props = {
@@ -32,13 +35,16 @@ type Props = {
   reports: SalaryReport[];
   auditLogs: AuditLog[];
   hiringRecords?: HiringRecord[];
+  hrCandidates?: HrCandidateRecord[];
+  todayIST?: string;
   customFieldDefs?: CustomFieldDefinition[];
   currentUserRole?: string;
   todayCloserAssignments?: CloserLeadAssignmentRecord[];
   isHR?: boolean;
 };
 
-type ManagerSectionTab = 'leads' | 'analytics' | 'payroll' | 'rules';
+type ManagerSectionTab = 'leads' | 'hr' | 'analytics' | 'payroll' | 'rules';
+type HrSectionTab = 'recruitment' | 'hiring_analytics' | 'payroll_rules';
 
 export default function ManagerView({
   employees,
@@ -46,6 +52,8 @@ export default function ManagerView({
   reports,
   auditLogs,
   hiringRecords = [],
+  hrCandidates = [],
+  todayIST,
   customFieldDefs = [],
   currentUserRole,
   todayCloserAssignments = [],
@@ -53,6 +61,13 @@ export default function ManagerView({
 }: Props) {
   // For Managers & COO, land directly on Leads Pipeline right at the top!
   const [activeTab, setActiveTab] = useState<ManagerSectionTab>('leads');
+  const [hrTab, setHrTab] = useState<HrSectionTab>('recruitment');
+  const resolvedTodayIST = todayIST || toIstDateKey(new Date());
+
+  const totalHrInterviews = useMemo(
+    () => hrCandidates.reduce((sum, c) => sum + (c.interviews?.length || 0), 0),
+    [hrCandidates]
+  );
 
   const quickStats = useMemo(() => {
     const convertedCount = leads.filter((l) => l.status === 'Converted').length;
@@ -61,7 +76,7 @@ export default function ManagerView({
     );
     let forecastedRevenue = 0;
     let stagnantCount = 0;
-    const nowMs = Date.now();
+    const nowMs = new Date(`${resolvedTodayIST}T23:59:59+05:30`).getTime();
     for (const l of activeLeads) {
       let prob = 0.1;
       if (l.status === 'Lead Captured') prob = 0.2;
@@ -79,7 +94,7 @@ export default function ManagerView({
       forecastedRevenue: Math.round(forecastedRevenue),
       stagnantCount,
     };
-  }, [leads]);
+  }, [leads, resolvedTodayIST]);
 
   const PayoutRulesSection = (
     <section className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl p-6 md:p-8 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800 space-y-6">
@@ -306,21 +321,90 @@ export default function ManagerView({
     </section>
   );
 
-  // HR keeps HR Dashboard & Hiring Performance right at the top
+  // HR gets Interviews & Hiring Log right at the top, with 1-click tabs for 30/mo Hiring Analytics & Payroll
   if (isHR) {
     return (
-      <div className="space-y-8 w-full min-w-0">
-        <LazyManagerDashboard
-          employees={employees}
-          leads={leads}
-          auditLogs={auditLogs}
-          hiringRecords={hiringRecords}
-          isHR={true}
-        />
-        {PayoutRulesSection}
-        <section className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl p-6 md:p-8 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800 relative">
-          <PayrollTable reports={reports} />
-        </section>
+      <div className="space-y-4 w-full min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white/85 dark:bg-gray-900/85 backdrop-blur-md p-2.5 rounded-2xl border border-gray-200/80 dark:border-gray-800 shadow-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              {
+                id: 'recruitment' as const,
+                label: 'Interviews & Hires Hub',
+                badge: String(totalHrInterviews),
+                icon: Briefcase,
+              },
+              {
+                id: 'hiring_analytics' as const,
+                label: 'Hiring Analytics (30/mo)',
+                badge: String(hiringRecords.length),
+                icon: BarChart3,
+              },
+              {
+                id: 'payroll_rules' as const,
+                label: 'Payroll & Payout Rules',
+                badge: String(reports.length),
+                icon: Wallet,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = hrTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setHrTab(tab.id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs md:text-sm font-bold transition-all ${
+                    active
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                  }`}
+                >
+                  <Icon size={15} />
+                  <span>{tab.label}</span>
+                  <span
+                    className={`text-[10px] font-black px-1.5 py-0.5 rounded-full tabular-nums ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {hrTab === 'recruitment' && (
+          <HrRecruitmentHub
+            initialCandidates={hrCandidates}
+            employees={employees}
+            leads={leads}
+            currentUserRole={currentUserRole || 'HR'}
+            todayIST={resolvedTodayIST}
+          />
+        )}
+
+        {hrTab === 'hiring_analytics' && (
+          <LazyManagerDashboard
+            employees={employees}
+            leads={leads}
+            auditLogs={auditLogs}
+            hiringRecords={hiringRecords}
+            isHR={true}
+          />
+        )}
+
+        {hrTab === 'payroll_rules' && (
+          <div className="space-y-6">
+            {PayoutRulesSection}
+            <section className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl p-6 md:p-8 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800 relative">
+              <PayrollTable reports={reports} />
+            </section>
+          </div>
+        )}
       </div>
     );
   }
@@ -337,6 +421,12 @@ export default function ManagerView({
               label: 'Leads Pipeline',
               badge: leads.length.toLocaleString('en-IN'),
               icon: Target,
+            },
+            {
+              id: 'hr' as const,
+              label: 'HR Interviews & Hires',
+              badge: String(totalHrInterviews),
+              icon: Briefcase,
             },
             {
               id: 'analytics' as const,
@@ -418,7 +508,18 @@ export default function ManagerView({
         </section>
       )}
 
-      {/* TAB 2: EXECUTIVE ANALYTICS & HR HIRING */}
+      {/* TAB 2: HR INTERVIEWS & HIRES OVERSIGHT */}
+      {activeTab === 'hr' && (
+        <HrRecruitmentHub
+          initialCandidates={hrCandidates}
+          employees={employees}
+          leads={leads}
+          currentUserRole={currentUserRole || 'Manager'}
+          todayIST={resolvedTodayIST}
+        />
+      )}
+
+      {/* TAB 3: EXECUTIVE ANALYTICS & HR HIRING */}
       {activeTab === 'analytics' && (
         <LazyManagerDashboard
           employees={employees}

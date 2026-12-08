@@ -362,3 +362,83 @@ model CloserWorkSession {
   @@index([employeeId, sessionDate])
   @@index([status])
 }
+
+model HrCandidate {
+  id                   String        @id @default(uuid())
+  fullName             String
+  email                String?
+  phone                String
+  city                 String?
+  linkedinUrl          String?
+  resumeUrl            String?
+  roleApplied          String
+  source               String        @default("Direct")
+  referredByEmployeeId String?
+  experienceYears      Float?
+  currentCompany       String?
+  currentCtcMonthly    Float?
+  expectedCtcMonthly   Float?
+  offeredCtcMonthly    Float?
+  noticePeriodDays     Int?          @default(0)
+  stage                String        @default("INTERVIEWED")
+  rejectionReason      String?
+  offerExtendedAt      DateTime?
+  expectedJoiningDate  String?
+  hiredAt              DateTime?
+  hiredDateIST         String?
+  joiningStatus        String?
+  onboardedEmployeeId  String?       @unique
+  ownerHrId            String
+  hiredById            String?
+  nextFollowUpDate     String?
+  tags                 String[]      @default([])
+  notes                String        @default("") @db.Text
+  managerReviewStatus  String        @default("NONE")
+  managerFeedback      String?       @db.Text
+  managerReviewedById  String?
+  managerReviewedAt    DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  interviews           HrInterview[]
+
+  @@index([stage])
+  @@index([ownerHrId])
+  @@index([hiredDateIST])
+  @@index([phone])
+  @@index([createdAt])
+}
+
+model HrInterview {
+  id                   String      @id @default(uuid())
+  candidateId          String
+  candidate            HrCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  interviewerId        String
+  roundNumber          Int         @default(1)
+  roundType            String      @default("HR_SCREENING")
+  mode                 String      @default("PHONE")
+  interviewDateIST     String
+  scheduledAt          DateTime    @default(now())
+  conductedAt          DateTime?
+  durationMinutes      Int         @default(20)
+  outcome              String      @default("PENDING")
+  communicationScore   Int?
+  salesAptitudeScore   Int?
+  experienceScore      Int?
+  attitudeScore        Int?
+  overallRating        Float?
+  strengths            String      @default("") @db.Text
+  concerns             String      @default("") @db.Text
+  summaryNotes         String      @default("") @db.Text
+  recordingOrDocUrl    String?
+  managerComment       String?     @db.Text
+  managerCommentedById String?
+  managerCommentedAt   DateTime?
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  @@index([candidateId])
+  @@index([interviewerId, interviewDateIST])
+  @@index([interviewDateIST])
+  @@index([outcome])
+}

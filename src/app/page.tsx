@@ -6,6 +6,7 @@ import { getEmployees } from '@/lib/db/employees';
 import { getLeads } from '@/lib/db/leads';
 import { getSystemSettings } from '@/lib/db/settings';
 import { buildHiringRecords } from '@/lib/db/hiring';
+import { getHrCandidatesWithInterviews } from '@/lib/db/hr';
 import { toIstDateKey } from '@/lib/hiringMetrics';
 import { generateSalaryReport } from '@/lib/payroll';
 import ManagerView from './components/ManagerView';
@@ -77,6 +78,7 @@ export default async function Home() {
     closerAssignmentsRaw,
     closerDailyReportsRaw,
     closerWorkSessionsRaw,
+    hrCandidates,
   ] = await Promise.all([
     getEmployees(),
     getLeads(),
@@ -165,6 +167,7 @@ export default async function Home() {
           })
           .catch(() => [])
       : Promise.resolve([]),
+    isManager ? getHrCandidatesWithInterviews() : Promise.resolve([]),
   ]);
 
   const auditLogs = auditLogsRes.data;
@@ -330,6 +333,8 @@ export default async function Home() {
             reports={reports}
             auditLogs={auditLogs}
             hiringRecords={hiringRecords}
+            hrCandidates={hrCandidates}
+            todayIST={todayIST}
             isHR={isHR}
             currentUserRole={role}
             todayCloserAssignments={todayCloserAssignments}

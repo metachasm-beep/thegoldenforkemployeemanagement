@@ -14,14 +14,14 @@ export async function GET(request: Request) {
   }
 
   const user = session.user as any;
-  const isManagerOrHR = user.role === 'Manager' || user.role === 'HR';
+  const isManagerOrHR = user.role === 'Manager' || user.role === 'HR' || user.role === 'COO';
 
   const { searchParams } = new URL(request.url);
   const q = searchParams.get('q') || '';
 
   try {
     // [SECURITY] Scope data by role — regular employees only see their own leads and PTOs
-    const [employees, leads, ptoRequests] = await Promise.all([
+    const [employees, leads, ptoRequests, hrCandidates] = await Promise.all([
       // All roles can search employees (for contact lookup), but only basic fields
       prisma.employee.findMany({ 
         where: { 
@@ -39,10 +39,34 @@ export async function GET(request: Request) {
       prisma.pTO.findMany({
         where: isManagerOrHR ? {} : { employeeId: user.employeeId },
         select: { ptoId: true, employeeId: true, startDate: true, endDate: true, status: true }
-      })
+      }),
+      isManagerOrHR
+        ? prisma.hrCandidate
+            .findMany({
+              select: {
+                id: true,
+                fullName: true,
+                roleApplied: true,
+                stage: true,
+                phone: true,
+                source: true,
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 300,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
 
     const searchableData = [
+      ...hrCandidates.map(c => ({
+        id: c.id,
+        type: 'HR Candidate',
+        title: c.fullName,
+        subtitle: `${c.roleApplied} • ${c.stage}`,
+        description: `${c.phone} • ${c.source}`,
+        url: '/hr',
+      })),
       ...employees
         .filter(e => !e.role.toLowerCase().includes('bot'))
         .map(e => ({

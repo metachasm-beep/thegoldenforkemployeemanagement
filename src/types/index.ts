@@ -209,3 +209,115 @@ export type Notification = {
   read: boolean;
   createdAt: Date;
 };
+
+export type HrCandidateStage =
+  | 'SOURCED'
+  | 'SCREENING'
+  | 'INTERVIEW_SCHEDULED'
+  | 'INTERVIEWED'
+  | 'SHORTLISTED'
+  | 'OFFER_EXTENDED'
+  | 'HIRED'
+  | 'ONBOARDED'
+  | 'ON_HOLD'
+  | 'NO_SHOW'
+  | 'REJECTED'
+  | 'OFFER_DECLINED';
+
+export type HrInterviewRoundType =
+  | 'HR_SCREENING'
+  | 'SALES_ROLEPLAY'
+  | 'MANAGER_ROUND'
+  | 'COO_ROUND'
+  | 'FINAL_OFFER';
+
+export type HrInterviewMode =
+  | 'PHONE'
+  | 'VIDEO_MEET'
+  | 'IN_PERSON'
+  | 'WHATSAPP_VIDEO';
+
+export type HrInterviewOutcome =
+  | 'PENDING'
+  | 'STRONG_HIRE'
+  | 'HIRE'
+  | 'NEXT_ROUND'
+  | 'HOLD'
+  | 'REJECT'
+  | 'NO_SHOW'
+  | 'RESCHEDULED';
+
+export type HrManagerReviewStatus = 'NONE' | 'APPROVED' | 'NEEDS_REVIEW' | 'FLAGGED';
+
+export type HrJoiningStatus =
+  | 'PENDING_JOINING'
+  | 'JOINED'
+  | 'NO_SHOW_JOINING'
+  | 'DEFERRED';
+
+export type HrInterviewRecord = {
+  id: string;
+  candidateId: string;
+  interviewerId: string;
+  roundNumber: number;
+  roundType: HrInterviewRoundType | string;
+  mode: HrInterviewMode | string;
+  interviewDateIST: string;
+  scheduledAt: string;
+  conductedAt?: string | null;
+  durationMinutes: number;
+  outcome: HrInterviewOutcome | string;
+  communicationScore?: number | null;
+  salesAptitudeScore?: number | null;
+  experienceScore?: number | null;
+  attitudeScore?: number | null;
+  overallRating?: number | null;
+  strengths: string;
+  concerns: string;
+  summaryNotes: string;
+  recordingOrDocUrl?: string | null;
+  managerComment?: string | null;
+  managerCommentedById?: string | null;
+  managerCommentedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type HrCandidateRecord = {
+  id: string;
+  fullName: string;
+  email?: string | null;
+  phone: string;
+  city?: string | null;
+  linkedinUrl?: string | null;
+  resumeUrl?: string | null;
+  roleApplied: string;
+  source: string;
+  referredByEmployeeId?: string | null;
+  experienceYears?: number | null;
+  currentCompany?: string | null;
+  currentCtcMonthly?: number | null;
+  expectedCtcMonthly?: number | null;
+  offeredCtcMonthly?: number | null;
+  noticePeriodDays?: number | null;
+  stage: HrCandidateStage | string;
+  rejectionReason?: string | null;
+  offerExtendedAt?: string | null;
+  expectedJoiningDate?: string | null;
+  hiredAt?: string | null;
+  hiredDateIST?: string | null;
+  joiningStatus?: HrJoiningStatus | string | null;
+  onboardedEmployeeId?: string | null;
+  ownerHrId: string;
+  hiredById?: string | null;
+  nextFollowUpDate?: string | null;
+  tags: string[];
+  notes: string;
+  managerReviewStatus: HrManagerReviewStatus | string;
+  managerFeedback?: string | null;
+  managerReviewedById?: string | null;
+  managerReviewedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  interviews: HrInterviewRecord[];
+};

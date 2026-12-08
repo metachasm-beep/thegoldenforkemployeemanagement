@@ -1,6 +1,6 @@
 'use client';
 import { useSession, signOut } from 'next-auth/react';
-import { Home, Users, BarChart3, Settings, LogOut, Sun, Moon, CheckCircle, Target, Receipt, Calendar, Trophy, MessageSquare, Banknote, ShieldCheck } from 'lucide-react';
+import { Home, Users, BarChart3, Settings, LogOut, Sun, Moon, CheckCircle, Target, Receipt, Calendar, Trophy, MessageSquare, Banknote, ShieldCheck, Briefcase } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useState, useEffect } from 'react';
 import { CommandPalette } from './CommandPalette';
@@ -137,6 +137,7 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
         <nav className="flex-1 px-4 space-y-2 mt-3 overflow-y-auto">
           <NavLink href="/" icon={Home} label="Dashboard" />
           {canViewCoo && <NavLink href="/coo" icon={ShieldCheck} label="COO Operations" />}
+          {isManager && <NavLink href="/hr" icon={Briefcase} label="HR & Interviews" />}
           <NavLink href="/chat" icon={MessageSquare} label="Messages" />
           <NavLink href="/leaderboard" icon={Trophy} label="Leaderboard" />
           {!isManager && <NavLink href="/earnings" icon={Banknote} label="My Earnings" />}
@@ -251,6 +252,12 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
           <Link href="/coo" className={`p-1.5 flex flex-col items-center ${pathname === '/coo' ? 'text-amber-600 font-bold' : 'text-gray-500'}`}>
             <ShieldCheck size={19} />
             <span className="text-[10px] mt-0.5">COO Ops</span>
+          </Link>
+        )}
+        {role === 'HR' && (
+          <Link href="/hr" className={`p-1.5 flex flex-col items-center ${pathname === '/hr' ? 'text-amber-600 font-bold' : 'text-gray-500'}`}>
+            <Briefcase size={19} />
+            <span className="text-[10px] mt-0.5">HR Hub</span>
           </Link>
         )}
         <Link href="/chat" className={`p-1.5 flex flex-col items-center ${pathname?.startsWith('/chat') ? 'text-amber-600 font-bold' : 'text-gray-500'}`}>
