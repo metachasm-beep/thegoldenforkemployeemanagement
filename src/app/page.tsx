@@ -29,7 +29,6 @@ import { COO_CONTRACT_CONSTANTS, calculateCooVesting } from '@/lib/cooCompensati
 import {
   computeCooCloserOversightSummary,
   isPrimaryManager,
-  PRIMARY_MANAGER_EMAIL,
 } from '@/lib/closerEngine';
 import { loadCooCloserOversightStreams } from '@/lib/db/closerOversight';
 import { sweepIdleCloserSessions } from '@/services/closerService';
@@ -260,136 +259,67 @@ export default async function Home() {
         )}
 
         {(role === 'Manager' || role === 'COO') && (
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-3xl shadow-lg border border-indigo-500/30 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
-                  <ShieldCheck size={14} /> {COO_CONTRACT_CONSTANTS.DOCUMENT_REF}
+          <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 text-white px-4 py-3 rounded-2xl shadow-md border border-indigo-500/30 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+                <ShieldCheck size={12} /> {COO_CONTRACT_CONSTANTS.EXECUTIVE_NAME}
+              </span>
+              {activeCooSession ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 animate-pulse">
+                  ● COO Active ({activeCooSession.pillar.replace('PILLAR_', 'P')})
                 </span>
-                {activeCooSession ? (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 animate-pulse">
-                    ● COO Active Session ({activeCooSession.pillar.replace('PILLAR_', 'P')})
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium bg-slate-800 text-slate-300 border border-slate-700">
+                  COO Idle
+                </span>
+              )}
+              {activeCloserSessionsToday.length > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-sky-500/20 text-sky-300 border border-sky-400/40 animate-pulse">
+                  ● {activeCloserSessionsToday.length} Closer
+                  {activeCloserSessionsToday.length === 1 ? '' : 's'} Active
+                </span>
+              )}
+              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[11px] tabular-nums">
+                <Clock size={11} className="text-indigo-300" /> {currentMonthHours}/60h
+              </span>
+              <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[11px] tabular-nums">
+                <Building2 size={11} className="text-sky-300" /> {activeDeploymentsCount} Venues
+              </span>
+              <span className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-amber-300 font-bold tabular-nums">
+                <Award size={11} /> {vestingState.survivingRevenueSharePercent.toFixed(2)}%
+              </span>
+              {primaryManager && oversightSummary && (
+                <>
+                  <span className="hidden xl:inline-block h-4 w-px bg-white/15" />
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/30 text-[11px] text-amber-200 tabular-nums">
+                    <Send size={11} /> Quota: {oversightSummary.todayQuotaDispatched}/
+                    {oversightSummary.todayQuotaTarget}
+                    {oversightSummary.pendingCooReviewCount > 0 &&
+                      ` • ${oversightSummary.pendingCooReviewCount} EOD pending`}
                   </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
-                    COO Timer Idle
+                  <span className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-purple-200 tabular-nums">
+                    <MessageSquare size={11} /> {primaryOversightStreams.cooCloserMessages.length}
                   </span>
-                )}
-                {activeCloserSessionsToday.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-400/40 animate-pulse">
-                    ● {activeCloserSessionsToday.length} Closer
-                    {activeCloserSessionsToday.length === 1 ? '' : 's'} Active Now
-                  </span>
-                )}
-              </div>
-              <h2 className="text-xl font-bold tracking-tight">
-                COO Governance, Closer Desk &amp; Revenue-Share Console ({COO_CONTRACT_CONSTANTS.EXECUTIVE_NAME})
-              </h2>
-              <p className="text-xs text-slate-300 max-w-2xl">
-                6-Pillar work-session monitoring, Closer 10-lead daily dispatch &amp; 9 PM IST EOD reviews, 21-day merchant trial conversions, and 18-month graded vesting ledger.
-              </p>
+                </>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 w-full lg:w-auto justify-between lg:justify-end">
-              <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="bg-white/5 border border-white/10 px-3.5 py-2 rounded-xl">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400 flex items-center justify-center gap-1">
-                    <Clock size={11} /> Month Hrs
-                  </div>
-                  <div className="text-sm font-bold tabular-nums mt-0.5">
-                    {currentMonthHours} / 60h
-                  </div>
-                </div>
-                <div className="bg-white/5 border border-white/10 px-3.5 py-2 rounded-xl">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400 flex items-center justify-center gap-1">
-                    <Building2 size={11} /> Deployments
-                  </div>
-                  <div className="text-sm font-bold tabular-nums mt-0.5">
-                    {activeDeploymentsCount}
-                  </div>
-                </div>
-                <div className="bg-white/5 border border-white/10 px-3.5 py-2 rounded-xl">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400 flex items-center justify-center gap-1">
-                    <Award size={11} /> Vested Share
-                  </div>
-                  <div className="text-sm font-bold text-amber-400 tabular-nums mt-0.5">
-                    {vestingState.survivingRevenueSharePercent.toFixed(2)}%
-                  </div>
-                </div>
-              </div>
-
+            <div className="flex items-center gap-2 shrink-0">
+              {primaryManager && oversightSummary && (
+                <Link
+                  href="/coo?tab=oversight"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold text-xs transition-colors"
+                >
+                  <Eye size={13} /> Oversight
+                </Link>
+              )}
               <Link
                 href="/coo"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors shadow-md shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors shadow-sm"
               >
-                Open COO &amp; Closer Console <ArrowRight size={16} />
+                COO &amp; Closer Console <ArrowRight size={13} />
               </Link>
             </div>
-          </div>
-        )}
-
-        {primaryManager && oversightSummary && (
-          <div className="bg-white dark:bg-gray-900 p-5 rounded-3xl shadow-sm border border-amber-300/70 dark:border-amber-800/60 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                  <Eye size={12} /> Manager Oversight ({PRIMARY_MANAGER_EMAIL})
-                </span>
-                <span className="text-[11px] font-mono text-gray-500">
-                  COO ↔ Closer Relationship Pulse ({todayIST} IST)
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-gray-700 dark:text-gray-300">
-                <span className="inline-flex items-center gap-1.5">
-                  <Send size={13} className="text-indigo-500" />
-                  Today&apos;s Quota:{' '}
-                  <strong className="font-mono text-gray-900 dark:text-white">
-                    {oversightSummary.todayQuotaDispatched}/{oversightSummary.todayQuotaTarget}
-                  </strong>{' '}
-                  <span className="text-gray-500">
-                    (COO: {oversightSummary.todayCooDispatched} • Mgr:{' '}
-                    {oversightSummary.todayManagerDispatched})
-                  </span>
-                </span>
-                <span>
-                  Closer Worked Today:{' '}
-                  <strong className="text-emerald-600 dark:text-emerald-400">
-                    {oversightSummary.todayCloserWorked}
-                  </strong>
-                  {oversightSummary.todayCloserUnworked > 0 && (
-                    <span className="text-rose-600 dark:text-rose-400 font-bold ml-1">
-                      ({oversightSummary.todayCloserUnworked} unworked)
-                    </span>
-                  )}
-                </span>
-                <span>
-                  Pending COO EOD Reviews:{' '}
-                  <strong
-                    className={
-                      oversightSummary.pendingCooReviewCount > 0
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-emerald-600 dark:text-emerald-400'
-                    }
-                  >
-                    {oversightSummary.pendingCooReviewCount}
-                  </strong>
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <MessageSquare size={12} className="text-purple-500" />
-                  COO↔Closer Messages:{' '}
-                  <strong className="text-gray-900 dark:text-white">
-                    {primaryOversightStreams.cooCloserMessages.length}
-                  </strong>
-                </span>
-              </div>
-            </div>
-
-            <Link
-              href="/coo?tab=oversight"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition-colors shrink-0"
-            >
-              <Eye size={14} /> Monitor COO ↔ Closer Activities <ArrowRight size={14} />
-            </Link>
           </div>
         )}
 

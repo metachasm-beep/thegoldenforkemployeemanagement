@@ -48,6 +48,7 @@ export default function LeadsKanban({
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'view' | 'edit'>('view');
+  const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
 
   useEffect(() => {
     setMounted(true);
@@ -55,6 +56,7 @@ export default function LeadsKanban({
 
   useEffect(() => {
     setLeads(initialLeads);
+    setColumnLimits({});
   }, [initialLeads]);
 
   const getEmployeeName = (lead: Lead) => {
@@ -161,6 +163,9 @@ export default function LeadsKanban({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-4 pb-4">
           {STAGES.map((stage) => {
             const stageLeads = leads.filter((l) => (l.status || 'Lead Captured') === stage);
+            const visibleCap = columnLimits[stage] || 60;
+            const visibleStageLeads = stageLeads.slice(0, visibleCap);
+            const hiddenCount = Math.max(0, stageLeads.length - visibleStageLeads.length);
 
             return (
               <Droppable key={stage} droppableId={stage}>
@@ -168,7 +173,7 @@ export default function LeadsKanban({
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}
-                    className={`rounded-2xl border p-4 flex-col transition-colors h-[600px] ${
+                    className={`rounded-2xl border p-4 flex-col transition-colors h-[640px] ${
                       activeMobileStage === stage ? 'flex' : 'hidden md:flex'
                     } ${
                       snapshot.isDraggingOver
@@ -184,7 +189,7 @@ export default function LeadsKanban({
                     </h3>
 
                     <div className="flex-1 overflow-y-auto pr-1 pb-4">
-                      {stageLeads.map((lead, index) => (
+                      {visibleStageLeads.map((lead, index) => (
                         <Draggable key={lead.leadId} draggableId={lead.leadId} index={index}>
                           {(provided, snapshot) => (
                             <div
@@ -321,6 +326,21 @@ export default function LeadsKanban({
                         </Draggable>
                       ))}
                       {provided.placeholder}
+
+                      {hiddenCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setColumnLimits((prev) => ({
+                              ...prev,
+                              [stage]: (prev[stage] || 60) + 60,
+                            }))
+                          }
+                          className="w-full py-2 px-3 rounded-xl bg-white dark:bg-gray-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-gray-200 dark:border-gray-700 text-xs font-bold text-indigo-600 dark:text-indigo-300 transition-colors"
+                        >
+                          Show 60 more ({hiddenCount} remaining)
+                        </button>
+                      )}
 
                       {stageLeads.length === 0 && !snapshot.isDraggingOver && (
                         <div className="h-24 flex items-center justify-center border-2 border-dashed border-gray-200 dark:border-gray-800 rounded-xl">

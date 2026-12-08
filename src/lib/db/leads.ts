@@ -3,7 +3,9 @@ import { prisma } from '../prisma';
 
 export async function getLeads(): Promise<Lead[]> {
   try {
-    const rows = await prisma.lead.findMany();
+    const rows = await prisma.lead.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
     return rows.map(row => ({
       leadId: row.leadId,
       employeeId: row.employeeId,
