@@ -22,10 +22,12 @@ type Props = {
   onLeadDeleted?: (leadId: string) => void;
 };
 
+const EMPTY_CUSTOM_FIELDS: CustomFieldDefinition[] = [];
+
 export default function LeadsCalendar({
   leads,
   employees,
-  customFieldDefs = [],
+  customFieldDefs = EMPTY_CUSTOM_FIELDS,
   isManager = false,
   currentUserRole,
   todayCloserAssignments,

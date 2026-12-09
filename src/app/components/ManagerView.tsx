@@ -52,21 +52,28 @@ type Props = {
 type ManagerSectionTab = 'leads' | 'hr' | 'analytics' | 'payroll' | 'rules';
 type HrSectionTab = 'recruitment' | 'hiring_analytics' | 'payroll_rules';
 
+const EMPTY_HIRING_RECORDS: HiringRecord[] = [];
+const EMPTY_HR_CANDIDATES: HrCandidateRecord[] = [];
+const EMPTY_HR_DAILY_REPORTS: HrDailyReportRecord[] = [];
+const EMPTY_HR_CHANNEL_SPENDS: HrChannelSpendRecord[] = [];
+const EMPTY_CUSTOM_FIELDS: CustomFieldDefinition[] = [];
+const EMPTY_CLOSER_ASSIGNMENTS: CloserLeadAssignmentRecord[] = [];
+
 export default function ManagerView({
   employees,
   leads,
   reports,
   auditLogs,
-  hiringRecords = [],
-  hrCandidates = [],
-  hrDailyReports = [],
-  hrChannelSpends = [],
+  hiringRecords = EMPTY_HIRING_RECORDS,
+  hrCandidates = EMPTY_HR_CANDIDATES,
+  hrDailyReports = EMPTY_HR_DAILY_REPORTS,
+  hrChannelSpends = EMPTY_HR_CHANNEL_SPENDS,
   todayIST,
-  customFieldDefs = [],
+  customFieldDefs = EMPTY_CUSTOM_FIELDS,
   currentUserId = '',
   currentUserName = 'Team',
   currentUserRole,
-  todayCloserAssignments = [],
+  todayCloserAssignments = EMPTY_CLOSER_ASSIGNMENTS,
   isHR = false,
 }: Props) {
   // For Managers & COO, land directly on Leads Pipeline right at the top!

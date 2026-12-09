@@ -11,10 +11,36 @@ import ProfileAvatar from './ProfileAvatar';
 import AlgorithmicBackground from './AlgorithmicBackground';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { getPusherClient } from '@/lib/pusher';
+import { getPusherClient } from '@/lib/pusherClient';
 import { notifier } from '@/lib/notificationManager';
 import Onboarding from '@/components/Onboarding';
 import InstallAppButton from './InstallAppButton';
+
+function NavLink({
+  href,
+  icon: Icon,
+  label,
+  pathname,
+}: {
+  href: string;
+  icon: any;
+  label: string;
+  pathname: string | null;
+}) {
+  const active = pathname === href;
+  return (
+    <Link
+      href={href}
+      className={`flex items-center gap-3 px-3 py-2.5 rounded-lg font-medium transition-colors ${
+        active
+          ? 'spatial-glass text-amber-600 dark:text-amber-400 font-bold shadow-md'
+          : 'text-gray-600 dark:text-gray-400 hover:spatial-glass hover:text-gray-900 dark:hover:text-gray-100'
+      }`}
+    >
+      <Icon size={20} /> {label}
+    </Link>
+  );
+}
 
 export default function DashboardLayout({ children, role = 'Employee' }: { children: React.ReactNode; role?: string }) {
   const { data: session } = useSession();
@@ -89,15 +115,6 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
   const canViewCoo = normalizedRole === 'Manager' || normalizedRole === 'COO';
   const canLogLeads = normalizedRole !== 'HR' && normalizedRole !== 'Closer';
 
-  const NavLink = ({ href, icon: Icon, label }: { href: string, icon: any, label: string }) => {
-    const active = pathname === href;
-    return (
-      <Link href={href} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg font-medium transition-colors ${active ? 'spatial-glass text-amber-600 dark:text-amber-400 font-bold shadow-md' : 'text-gray-600 dark:text-gray-400 hover:spatial-glass hover:text-gray-900 dark:hover:text-gray-100'}`}>
-        <Icon size={20} /> {label}
-      </Link>
-    );
-  };
-
   return (
     <div className="flex h-dvh bg-slate-100 dark:bg-black transition-colors duration-300 relative overflow-hidden">
       {/* Cinematic Blurs */}
@@ -136,33 +153,33 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
         </div>
 
         <nav className="flex-1 px-4 space-y-2 mt-3 overflow-y-auto">
-          <NavLink href="/" icon={Home} label="Dashboard" />
-          {canViewCoo && <NavLink href="/coo" icon={ShieldCheck} label="COO Operations" />}
-          {isManager && <NavLink href="/hr" icon={Briefcase} label="HR & Interviews" />}
-          <NavLink href="/chat" icon={MessageSquare} label="Messages" />
-          <NavLink href="/leaderboard" icon={Trophy} label="Leaderboard" />
-          {!isManager && <NavLink href="/earnings" icon={Banknote} label="My Earnings" />}
+          <NavLink href="/" icon={Home} label="Dashboard" pathname={pathname} />
+          {canViewCoo && <NavLink href="/coo" icon={ShieldCheck} label="COO Operations" pathname={pathname} />}
+          {isManager && <NavLink href="/hr" icon={Briefcase} label="HR & Interviews" pathname={pathname} />}
+          <NavLink href="/chat" icon={MessageSquare} label="Messages" pathname={pathname} />
+          <NavLink href="/leaderboard" icon={Trophy} label="Leaderboard" pathname={pathname} />
+          {!isManager && <NavLink href="/earnings" icon={Banknote} label="My Earnings" pathname={pathname} />}
           
           <div className="pt-2 pb-2">
             <span className="px-4 text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-2 block">Actions</span>
-            {canLogLeads && <NavLink href="/leads/new" icon={Target} label="Log New Lead" />}
-            <NavLink href="/expenses/new" icon={Receipt} label="Log Expense" />
-            <NavLink href="/pto/new" icon={Calendar} label="Request PTO" />
-            <NavLink href="/invoices/new" icon={Receipt} label="Submit Invoice" />
+            {canLogLeads && <NavLink href="/leads/new" icon={Target} label="Log New Lead" pathname={pathname} />}
+            <NavLink href="/expenses/new" icon={Receipt} label="Log Expense" pathname={pathname} />
+            <NavLink href="/pto/new" icon={Calendar} label="Request PTO" pathname={pathname} />
+            <NavLink href="/invoices/new" icon={Receipt} label="Submit Invoice" pathname={pathname} />
           </div>
           {isManager && (
             <>
-              <NavLink href="/team" icon={Users} label="Team" />
-              <NavLink href="/approvals" icon={CheckCircle} label="Approvals" />
-              <NavLink href="/reports" icon={BarChart3} label="Reports" />
+              <NavLink href="/team" icon={Users} label="Team" pathname={pathname} />
+              <NavLink href="/approvals" icon={CheckCircle} label="Approvals" pathname={pathname} />
+              <NavLink href="/reports" icon={BarChart3} label="Reports" pathname={pathname} />
             </>
           )}
           
           <div className="mt-8 pt-6 border-t border-gray-200 dark:border-gray-800">
-            <NavLink href="/settings" icon={Settings} label="Settings" />
+            <NavLink href="/settings" icon={Settings} label="Settings" pathname={pathname} />
             <InstallAppButton />
             <div className="mt-8" />
-            <JobDescriptionWidget role={role} />
+            <JobDescriptionWidget role={normalizedRole} />
           </div>
         </nav>
 

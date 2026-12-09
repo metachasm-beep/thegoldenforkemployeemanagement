@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getPusherClient } from '@/lib/pusher';
+import { getPusherClient } from '@/lib/pusherClient';
 import { getMessages, markAsRead, setPresenceStatus, markAsDelivered } from '@/app/chatActions';
 
 export function useChatSync(

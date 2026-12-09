@@ -26,11 +26,12 @@ type Props = {
 };
 
 const STAGES = ['Lead Captured', 'Proposal Sent', 'Pending Verification', 'Converted', 'Lost'];
+const EMPTY_CUSTOM_FIELDS: CustomFieldDefinition[] = [];
 
 export default function LeadsTable({
   leads,
   employees,
-  customFieldDefs = [],
+  customFieldDefs = EMPTY_CUSTOM_FIELDS,
   isManager = false,
   currentUserRole,
   todayCloserAssignments,

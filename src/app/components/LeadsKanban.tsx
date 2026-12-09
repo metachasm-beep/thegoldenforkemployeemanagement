@@ -29,6 +29,7 @@ type Props = {
 };
 
 const STAGES = ['Lead Captured', 'Proposal Sent', 'Pending Verification', 'Converted', 'Lost'];
+const EMPTY_CUSTOM_FIELDS: CustomFieldDefinition[] = [];
 
 export default function LeadsKanban({
   leads: initialLeads,
@@ -37,7 +38,7 @@ export default function LeadsKanban({
   currentUserRole,
   todayCloserAssignments,
   onCloserAssignmentsChanged,
-  customFieldDefs = [],
+  customFieldDefs = EMPTY_CUSTOM_FIELDS,
   onLeadUpdated,
   onLeadDeleted,
 }: Props) {

@@ -59,13 +59,16 @@ type Props = {
   defaultViewMode?: 'kanban' | 'calendar' | 'table';
 };
 
+const EMPTY_CLOSER_ASSIGNMENTS: CloserLeadAssignmentRecord[] = [];
+const EMPTY_CUSTOM_FIELDS: CustomFieldDefinition[] = [];
+
 export default function LeadsBoard({
   initialLeads,
   employees,
   isManager = false,
   currentUserRole,
-  initialTodayCloserAssignments = [],
-  customFieldDefs = [],
+  initialTodayCloserAssignments = EMPTY_CLOSER_ASSIGNMENTS,
+  customFieldDefs = EMPTY_CUSTOM_FIELDS,
   defaultViewMode = 'kanban',
 }: Props) {
   const [mounted, setMounted] = useState(false);
@@ -82,11 +85,13 @@ export default function LeadsBoard({
   }, []);
 
   useEffect(() => {
-    setLeads(initialLeads);
+    setLeads((prev) => (prev === initialLeads ? prev : initialLeads));
   }, [initialLeads]);
 
   useEffect(() => {
-    setTodayCloserAssignments(initialTodayCloserAssignments);
+    setTodayCloserAssignments((prev) =>
+      prev === initialTodayCloserAssignments ? prev : initialTodayCloserAssignments
+    );
   }, [initialTodayCloserAssignments]);
 
   const canDispatchToCloser =

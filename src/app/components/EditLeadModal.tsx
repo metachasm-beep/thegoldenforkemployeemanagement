@@ -148,7 +148,9 @@ export default function EditLeadModal({
 
   useEffect(() => {
     if (todayCloserAssignments) {
-      setLiveCloserAssignments(todayCloserAssignments);
+      setLiveCloserAssignments((prev) =>
+        prev === todayCloserAssignments ? prev : todayCloserAssignments
+      );
     }
   }, [todayCloserAssignments]);
 
