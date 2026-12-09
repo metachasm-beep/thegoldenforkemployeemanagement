@@ -18,7 +18,7 @@ const securityHeaders = [
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.pusher.com",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://ui-avatars.com",
+      "img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://ui-avatars.com https://*.googleusercontent.com",
       "connect-src 'self' https://*.pusher.com wss://*.pusher.com",
       "font-src 'self'",
       "frame-ancestors 'none'",
@@ -49,7 +49,11 @@ const nextConfig: NextConfig = {
       {
         protocol: 'https',
         hostname: 'ui-avatars.com',
-      }
+      },
+      {
+        protocol: 'https',
+        hostname: '**.googleusercontent.com',
+      },
     ],
   },
 };

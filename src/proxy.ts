@@ -1,7 +1,14 @@
 import { withAuth } from 'next-auth/middleware';
 
-export default function middleware(req: any) {
-  return (withAuth as any)(req);
+const authProxy = withAuth({
+  pages: {
+    signIn: '/login',
+    error: '/login',
+  },
+});
+
+export function proxy(req: any) {
+  return (authProxy as any)(req);
 }
 
 export const config = {

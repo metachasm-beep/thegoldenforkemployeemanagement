@@ -48,6 +48,7 @@ const compressImage = async (file: File, maxWidth = 400, quality = 0.7): Promise
 export default function ProfileAvatar() {
   const { data: session, update } = useSession();
   const [uploading, setUploading] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const user = session?.user as any;
@@ -91,8 +92,15 @@ export default function ProfileAvatar() {
   return (
     <div className="relative user-profile-menu group cursor-pointer" onClick={() => fileInputRef.current?.click()}>
       <div className="h-10 w-10 bg-indigo-100 dark:bg-indigo-900/50 rounded-full flex items-center justify-center text-indigo-700 dark:text-indigo-400 font-bold border border-indigo-200 dark:border-indigo-800 overflow-hidden relative shadow-sm">
-        {avatarUrl ? (
-          <Image src={avatarUrl} alt="Profile" fill className="object-cover" sizes="40px" />
+        {avatarUrl && !imgError ? (
+          <Image
+            src={avatarUrl}
+            alt="Profile"
+            fill
+            className="object-cover"
+            sizes="40px"
+            onError={() => setImgError(true)}
+          />
         ) : (
           <span>{user.email?.charAt(0).toUpperCase()}</span>
         )}

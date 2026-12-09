@@ -86,23 +86,39 @@ export default function EmployeeView({
                 </p>
               </div>
             </div>
-            <Link
-              href="/earnings"
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors shrink-0"
-            >
-              View Schedule A &amp; Earnings →
-            </Link>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Link
+                href="/leads/new"
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-colors shadow-sm"
+              >
+                + Log New Lead
+              </Link>
+              <Link
+                href="/earnings"
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors"
+              >
+                View Schedule A &amp; Earnings →
+              </Link>
+            </div>
           </div>
         </section>
       )}
 
       <section className="bg-white dark:bg-gray-900 p-4 md:p-8 rounded-3xl shadow-sm border border-slate-100 dark:border-gray-800">
-        <h2 className="text-3xl font-serif font-black tracking-tight mb-8 text-slate-800 dark:text-gray-100 flex items-center gap-2">
-          <span className="w-10 h-10 rounded-lg bg-purple-50 dark:bg-purple-900/30 flex items-center justify-center text-purple-600 dark:text-purple-400">
-            📊
-          </span>
-          My Pipeline
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+          <h2 className="text-3xl font-serif font-black tracking-tight text-slate-800 dark:text-gray-100 flex items-center gap-2">
+            <span className="w-10 h-10 rounded-lg bg-purple-50 dark:bg-purple-900/30 flex items-center justify-center text-purple-600 dark:text-purple-400">
+              📊
+            </span>
+            My Pipeline
+          </h2>
+          <Link
+            href="/leads/new"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition-colors"
+          >
+            🎯 + Log New Lead
+          </Link>
+        </div>
         <LeadsBoard
           initialLeads={myLeads}
           employees={teamEmployees}

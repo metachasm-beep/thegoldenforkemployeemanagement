@@ -18,11 +18,24 @@ import {
 const OBJECTIONS_LIST = ['Price', 'Competitor', 'Timing', 'Authority', 'Feature Missing'];
 const NEXT_ACTIONS = ['Call', 'Email', 'Demo', 'Contract', 'In-Person Meeting'];
 
+const DEFAULT_FORM_DATA = {
+  name: '',
+  email: '',
+  phone: '',
+  linkedIn: '',
+  status: 'Lead Captured',
+  nextAction: 'Demo',
+  followUp: '',
+  notes: '',
+};
+
 export default function LeadForm({
   employees,
+  fallbackEmployeeId,
   customFieldDefs = [],
 }: {
   employees: Employee[];
+  fallbackEmployeeId?: string;
   customFieldDefs?: CustomFieldDefinition[];
 }) {
   const router = useRouter();
@@ -48,16 +61,7 @@ export default function LeadForm({
   const audioChunksRef = useRef<BlobPart[]>([]);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, any>>({});
 
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    linkedIn: '',
-    status: 'Lead Captured',
-    nextAction: 'Demo',
-    followUp: '',
-    notes: '',
-  });
+  const [formData, setFormData] = useState(DEFAULT_FORM_DATA);
 
   const pricing = calculateModulesPricing(selectedModules, {
     region: pricingRegion,
@@ -100,29 +104,69 @@ export default function LeadForm({
     }
   }, [formData.status, formData.followUp]);
 
-  // LocalStorage Draft
+  // LocalStorage Draft (safely guarded for restricted/private mobile browsers & legacy drafts)
   useEffect(() => {
-    const saved = localStorage.getItem('lead_form_draft');
-    if (saved) {
-      try {
+    try {
+      const saved = window.localStorage.getItem('lead_form_draft');
+      if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.formData) setFormData(parsed.formData);
-        if (parsed.objections) setObjections(parsed.objections);
-      } catch {}
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.formData && typeof parsed.formData === 'object') {
+            setFormData((prev) => ({
+              ...prev,
+              name: typeof parsed.formData.name === 'string' ? parsed.formData.name : prev.name,
+              email: typeof parsed.formData.email === 'string' ? parsed.formData.email : prev.email,
+              phone: typeof parsed.formData.phone === 'string' ? parsed.formData.phone : prev.phone,
+              linkedIn:
+                typeof parsed.formData.linkedIn === 'string'
+                  ? parsed.formData.linkedIn
+                  : prev.linkedIn,
+              status:
+                typeof parsed.formData.status === 'string' && parsed.formData.status
+                  ? parsed.formData.status
+                  : prev.status,
+              nextAction:
+                typeof parsed.formData.nextAction === 'string' && parsed.formData.nextAction
+                  ? parsed.formData.nextAction
+                  : prev.nextAction,
+              followUp:
+                typeof parsed.formData.followUp === 'string'
+                  ? parsed.formData.followUp
+                  : prev.followUp,
+              notes: typeof parsed.formData.notes === 'string' ? parsed.formData.notes : prev.notes,
+            }));
+          }
+          if (Array.isArray(parsed.objections)) {
+            setObjections(
+              parsed.objections.filter((o: unknown): o is string => typeof o === 'string')
+            );
+          }
+        }
+      }
+    } catch {
+      // Ignore storage read/parse errors in restricted WebViews or private browsing
     }
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('lead_form_draft', JSON.stringify({ formData, objections }));
+    try {
+      window.localStorage.setItem('lead_form_draft', JSON.stringify({ formData, objections }));
+    } catch {
+      // Ignore storage quota/security errors
+    }
   }, [formData, objections]);
 
   const handleEmailBlur = async (e: React.FocusEvent<HTMLInputElement>) => {
     const email = e.target.value;
     if (email) {
-      const isDuplicate = await checkDuplicateLead(email);
-      if (isDuplicate)
-        setDuplicateWarning('Warning: A lead with this email already exists in the system.');
-      else setDuplicateWarning(null);
+      try {
+        const isDuplicate = await checkDuplicateLead(email);
+        if (isDuplicate)
+          setDuplicateWarning('Warning: A lead with this email already exists in the system.');
+        else setDuplicateWarning(null);
+      } catch {
+        // Ignore transient network errors during duplicate check
+      }
     }
   };
 
@@ -247,35 +291,37 @@ export default function LeadForm({
     fd.set('freeTrialEnrolled', String(freeTrialEnrolled));
     fd.set('isUpsell', String(isUpsell));
 
-    if (employees.length > 0) fd.set('employeeId', employees[0].id);
+    const targetEmployeeId = employees[0]?.id || fallbackEmployeeId;
+    if (targetEmployeeId) fd.set('employeeId', targetEmployeeId);
 
-    const res = await addLead(fd);
+    try {
+      const res = await addLead(fd);
 
-    if (res?.success) {
-      toast.success('Lead Logged Successfully!');
-      localStorage.removeItem('lead_form_draft');
+      if (res?.success) {
+        toast.success('Lead Logged Successfully!');
+        try {
+          window.localStorage.removeItem('lead_form_draft');
+        } catch {
+          // Ignore storage errors
+        }
 
-      if (actionType === 'batch') {
-        setFormData({
-          name: '',
-          email: '',
-          phone: '',
-          linkedIn: '',
-          status: 'Lead Captured',
-          nextAction: 'Demo',
-          followUp: '',
-          notes: '',
-        });
-        setObjections([]);
-        setDuplicateWarning(null);
+        if (actionType === 'batch') {
+          setFormData(DEFAULT_FORM_DATA);
+          setObjections([]);
+          setDuplicateWarning(null);
+        } else {
+          router.push('/');
+          router.refresh();
+        }
       } else {
-        router.push('/');
-        router.refresh();
+        toast.error(res?.error || 'Failed to log lead.');
       }
-    } else {
-      toast.error(res?.error || 'Failed to log lead.');
+    } catch (err: any) {
+      console.error('Lead submission error:', err);
+      toast.error(err?.message || 'Unable to save lead right now. Please refresh and try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const hasPos = selectedModules.includes('CORE_POS_11999');
@@ -387,10 +433,11 @@ export default function LeadForm({
           </label>
           <input
             id="leadLinkedIn"
-            type="url"
+            type="text"
+            inputMode="url"
             value={formData.linkedIn}
             onChange={(e) => setFormData({ ...formData, linkedIn: e.target.value })}
-            placeholder="https://..."
+            placeholder="https://... or Maps / Instagram / Website"
             className="focus:ring-2 focus:ring-blue-500 min-h-[44px] text-black dark:text-white w-full px-4 py-2 border rounded-lg outline-none dark:bg-gray-800 dark:border-gray-700 transition-shadow"
           />
         </div>

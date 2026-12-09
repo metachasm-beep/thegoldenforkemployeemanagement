@@ -3,21 +3,33 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
+import { usePathname } from "next/navigation";
 
 // Dynamically import Joyride (no SSR) and extract the named export Joyride
 const Joyride = dynamic(() => import("react-joyride").then((mod) => mod.Joyride as any), { ssr: false });
 
 export default function Onboarding() {
   const [run, setRun] = useState(false);
+  const pathname = usePathname();
 
   useEffect(() => {
-    // Only run if the user hasn't seen it before
-    const hasSeenTour = localStorage.getItem("gf_tour_completed");
-    if (!hasSeenTour) {
-      // Delay slightly to ensure UI is painted
-      setTimeout(() => setRun(true), 1500);
+    // Never interrupt form entry pages with an onboarding spotlight overlay
+    if (pathname?.endsWith("/new")) {
+      setRun(false);
+      return;
     }
-  }, []);
+    try {
+      // Only run if the user hasn't seen it before
+      const hasSeenTour = window.localStorage.getItem("gf_tour_completed");
+      if (!hasSeenTour) {
+        // Delay slightly to ensure UI is painted
+        const timer = setTimeout(() => setRun(true), 1500);
+        return () => clearTimeout(timer);
+      }
+    } catch {
+      // Ignore storage errors in restricted WebViews / private mode
+    }
+  }, [pathname]);
 
   const steps = [
     {
@@ -69,7 +81,11 @@ export default function Onboarding() {
 
     if (finishedStatuses.includes(status)) {
       setRun(false);
-      localStorage.setItem("gf_tour_completed", "true");
+      try {
+        window.localStorage.setItem("gf_tour_completed", "true");
+      } catch {
+        // Ignore storage errors
+      }
     }
   };
 

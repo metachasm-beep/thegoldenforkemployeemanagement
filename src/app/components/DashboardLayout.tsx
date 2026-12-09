@@ -83,10 +83,11 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
     }
   }, [session]);
 
-  if (!session) return <>{children}</>;
-
-  const isManager = role === 'Manager' || role === 'COO' || role === 'HR';
-  const canViewCoo = role === 'Manager' || role === 'COO';
+  const normalizedRole = String(role || 'Employee').trim();
+  const isManager =
+    normalizedRole === 'Manager' || normalizedRole === 'COO' || normalizedRole === 'HR';
+  const canViewCoo = normalizedRole === 'Manager' || normalizedRole === 'COO';
+  const canLogLeads = normalizedRole !== 'HR' && normalizedRole !== 'Closer';
 
   const NavLink = ({ href, icon: Icon, label }: { href: string, icon: any, label: string }) => {
     const active = pathname === href;
@@ -144,7 +145,7 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
           
           <div className="pt-2 pb-2">
             <span className="px-4 text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-2 block">Actions</span>
-            {role !== "HR" && role !== "Closer" && <NavLink href="/leads/new" icon={Target} label="Log New Lead" />}
+            {canLogLeads && <NavLink href="/leads/new" icon={Target} label="Log New Lead" />}
             <NavLink href="/expenses/new" icon={Receipt} label="Log Expense" />
             <NavLink href="/pto/new" icon={Calendar} label="Request PTO" />
             <NavLink href="/invoices/new" icon={Receipt} label="Submit Invoice" />
@@ -223,8 +224,8 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
             <PushNotificationToggle />
             <NotificationBell />
             <div className="text-right hidden md:block">
-              <p className="text-sm font-bold text-gray-900 dark:text-white">{session.user?.email}</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400">{role}</p>
+              <p className="text-sm font-bold text-gray-900 dark:text-white">{session?.user?.email || ''}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">{normalizedRole}</p>
             </div>
             <ProfileAvatar />
           </div>
@@ -254,7 +255,7 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
             <span className="text-[10px] mt-0.5">COO Ops</span>
           </Link>
         )}
-        {role === 'HR' && (
+        {normalizedRole === 'HR' && (
           <Link href="/hr" className={`p-1.5 flex flex-col items-center ${pathname === '/hr' ? 'text-amber-600 font-bold' : 'text-gray-500'}`}>
             <Briefcase size={19} />
             <span className="text-[10px] mt-0.5">HR Hub</span>
@@ -264,7 +265,7 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
           <MessageSquare size={19} />
           <span className="text-[10px] mt-0.5">Messages</span>
         </Link>
-        {role !== 'HR' && role !== 'Closer' && (
+        {canLogLeads && (
           <Link href="/leads/new" className={`p-1.5 flex flex-col items-center ${pathname === '/leads/new' ? 'text-amber-600 font-bold' : 'text-gray-500'}`}>
             <Target size={19} />
             <span className="text-[10px] mt-0.5">Log Lead</span>
