@@ -518,6 +518,7 @@ export default function ManagerView({
             currentUserRole={currentUserRole}
             initialTodayCloserAssignments={todayCloserAssignments}
             customFieldDefs={customFieldDefs}
+            defaultViewMode="table"
           />
         </section>
       )}
