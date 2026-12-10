@@ -248,10 +248,16 @@ export default function LeadsBoard({
       });
     }
     if (filters.creatorStatus !== 'all') {
+      const labelMap: Record<CreatorStatusFilter, string> = {
+        all: 'All Staff',
+        active: 'Active Staff Creators',
+        former: 'Former Staff Creators',
+        kraftshala: 'Kraftshala Students',
+        core_staff: 'Core Staff Only (Excl. Kraftshala)',
+      };
       chips.push({
         key: 'creatorStatus',
-        label:
-          filters.creatorStatus === 'active' ? 'Active Staff Creators' : 'Former Staff Creators',
+        label: labelMap[filters.creatorStatus] || 'Staff Filter',
         clear: () => patchFilters({ creatorStatus: 'all' }),
       });
     }
@@ -828,7 +834,9 @@ export default function LeadsBoard({
                     }
                     className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-2 text-xs text-gray-900 dark:text-white outline-none focus:border-indigo-500"
                   >
-                    <option value="all">All Staff (Active + Former)</option>
+                    <option value="all">All Staff (Active + Former + Kraftshala)</option>
+                    <option value="core_staff">Core Staff Only (Excl. Kraftshala)</option>
+                    <option value="kraftshala">🎓 Kraftshala Students Only</option>
                     <option value="active">Active Staff Only</option>
                     <option value="former">Former / Offboarded Staff Pool</option>
                   </select>

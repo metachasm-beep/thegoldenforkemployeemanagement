@@ -2,6 +2,7 @@
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { extractCustomFields } from '@/lib/customFieldsUtils';
+import { getKraftshalaMeta, isKraftshalaEmployee } from '@/lib/kraftshala';
 import { getSessionUser, logAction, createNotification } from './core';
 import { postBotChannelFeed } from '@/app/chatActions';
 
@@ -22,17 +23,30 @@ export async function addLead(data: FormData) {
 
     const targetEmployeeId = user?.employeeId || (data.get('employeeId') as string);
     let creatorName = (user?.name as string) || '';
-    if (!creatorName && targetEmployeeId) {
+    let creatorPartner: string | null = null;
+    let creatorCohort: string | null = null;
+    if (targetEmployeeId) {
       const empRow = await prisma.employee.findUnique({
         where: { id: targetEmployeeId },
-        select: { name: true },
+        select: { name: true, role: true, startDate: true, customFields: true },
       });
-      if (empRow?.name) creatorName = empRow.name.trim();
+      if (!creatorName && empRow?.name) creatorName = empRow.name.trim();
+      if (empRow && isKraftshalaEmployee(empRow as any)) {
+        const meta = getKraftshalaMeta(empRow as any);
+        creatorPartner = meta.partnerOrg;
+        creatorCohort = meta.cohortName;
+      }
     }
 
     const extractedCustom = extractCustomFields(data);
     if (creatorName) {
       extractedCustom.createdByName = creatorName;
+    }
+    if (creatorPartner) {
+      extractedCustom.createdByPartner = creatorPartner;
+    }
+    if (creatorCohort) {
+      extractedCustom.createdByCohort = creatorCohort;
     }
     const pricingRegion = data.get('pricingRegion') as string | null;
     if (pricingRegion) {

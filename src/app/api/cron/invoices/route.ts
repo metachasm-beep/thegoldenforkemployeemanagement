@@ -2,8 +2,13 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getEmployees } from '@/lib/db/employees';
 import { getLeads } from '@/lib/db/leads';
-import { derivePayrollContext } from '@/lib/payroll';
-import { calculateMonthlyCompensation } from '@/lib/compensation';
+import { derivePayrollContext, getLeadConversionOwnerId } from '@/lib/payroll';
+import { calculateMonthlyCompensation, getLeadNetAnnualRevenue } from '@/lib/compensation';
+import {
+  calculateKraftshalaCompensation,
+  isKraftshalaEmployee,
+  KRAFTSHALA_CONSTANTS,
+} from '@/lib/kraftshala';
 
 export const maxDuration = 300; // 5 minutes (Vercel Pro)
 
@@ -40,6 +45,51 @@ export async function GET(request: Request) {
       
       if (existing) {
         results.push({ employeeId: emp.id, status: 'skipped', reason: 'already_exists' });
+        continue;
+      }
+
+      // Kraftshala project students earn ₹0 base + 10% of sales made; skip ₹0 invoices
+      if (isKraftshalaEmployee(emp)) {
+        const credited = leads.filter((l) => {
+          if (getLeadConversionOwnerId(l) !== emp.id || l.status !== 'Converted') return false;
+          const d = l.convertedAt ? new Date(l.convertedAt) : new Date(l.date);
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === monthString;
+        });
+        const netRev = credited.reduce((sum, l) => sum + getLeadNetAnnualRevenue(l), 0);
+        const ksComp = calculateKraftshalaCompensation({
+          incentivePercent: emp.commissionRate || KRAFTSHALA_CONSTANTS.INCENTIVE_PERCENT,
+          netRevenueClosed: netRev,
+          conversions: credited.length,
+        });
+        if (ksComp.totalPayout <= 0) {
+          results.push({ employeeId: emp.id, status: 'skipped', reason: 'kraftshala_zero_sales' });
+          continue;
+        }
+        await prisma.invoice.create({
+          data: {
+            employeeId: emp.id,
+            month: monthString,
+            conversions: credited.length,
+            baseSalary: 0,
+            commission: ksComp.incentivePayout,
+            grossAmount: ksComp.grossPayout,
+            tdsDeduction: ksComp.tdsDeduction,
+            amount: ksComp.totalPayout,
+            status: 'Generated',
+          },
+        });
+        await prisma.auditLog.create({
+          data: {
+            employeeId: emp.id,
+            action: 'GENERATE_INVOICE_CRON',
+            details: JSON.stringify({
+              month: monthString,
+              amount: ksComp.totalPayout,
+              partnerOrg: 'Kraftshala',
+            }),
+          },
+        });
+        results.push({ employeeId: emp.id, status: 'success' });
         continue;
       }
 

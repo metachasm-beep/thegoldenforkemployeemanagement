@@ -114,6 +114,7 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
     normalizedRole === 'Manager' || normalizedRole === 'COO' || normalizedRole === 'HR';
   const canViewCoo = normalizedRole === 'Manager' || normalizedRole === 'COO';
   const canLogLeads = normalizedRole !== 'HR' && normalizedRole !== 'Closer';
+  const isKraftshala = normalizedRole === 'Kraftshala Student';
 
   return (
     <div className="flex h-dvh bg-slate-100 dark:bg-black transition-colors duration-300 relative overflow-hidden">
@@ -163,9 +164,9 @@ export default function DashboardLayout({ children, role = 'Employee' }: { child
           <div className="pt-2 pb-2">
             <span className="px-4 text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-2 block">Actions</span>
             {canLogLeads && <NavLink href="/leads/new" icon={Target} label="Log New Lead" pathname={pathname} />}
-            <NavLink href="/expenses/new" icon={Receipt} label="Log Expense" pathname={pathname} />
-            <NavLink href="/pto/new" icon={Calendar} label="Request PTO" pathname={pathname} />
-            <NavLink href="/invoices/new" icon={Receipt} label="Submit Invoice" pathname={pathname} />
+            {!isKraftshala && <NavLink href="/expenses/new" icon={Receipt} label="Log Expense" pathname={pathname} />}
+            {!isKraftshala && <NavLink href="/pto/new" icon={Calendar} label="Request PTO" pathname={pathname} />}
+            {!isKraftshala && <NavLink href="/invoices/new" icon={Receipt} label="Submit Invoice" pathname={pathname} />}
           </div>
           {isManager && (
             <>

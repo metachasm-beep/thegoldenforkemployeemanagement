@@ -6,6 +6,7 @@ import {
 } from '@/types';
 import { getLeadNetAnnualRevenue, isLeadVerifiedDemo } from './compensation';
 import { toIstDateKey } from './hiringMetrics';
+import { isKraftshalaEmployee } from './kraftshala';
 
 export const LEAD_STAGES = [
   'Lead Captured',
@@ -75,7 +76,7 @@ export type ContactQualityFilter =
   | 'has_objections'
   | 'has_next_action';
 
-export type CreatorStatusFilter = 'all' | 'active' | 'former';
+export type CreatorStatusFilter = 'all' | 'active' | 'former' | 'kraftshala' | 'core_staff';
 
 export type LeadFilterState = {
   search: string;
@@ -208,11 +209,17 @@ export function filterAndSortLeads(
       return false;
     }
 
-    // 3. Creator Active vs Former Staff filter
+    // 3. Creator Active vs Former Staff / Kraftshala Student filter
     if (filters.creatorStatus !== 'all') {
-      const isActiveEmp = empMap.has(lead.employeeId);
+      const emp = empMap.get(lead.employeeId);
+      const isActiveEmp = Boolean(emp);
+      const isKraftshalaLead =
+        isKraftshalaEmployee(emp) ||
+        String(cf.createdByPartner || '').trim().toLowerCase() === 'kraftshala';
       if (filters.creatorStatus === 'active' && !isActiveEmp) return false;
       if (filters.creatorStatus === 'former' && isActiveEmp) return false;
+      if (filters.creatorStatus === 'kraftshala' && !isKraftshalaLead) return false;
+      if (filters.creatorStatus === 'core_staff' && isKraftshalaLead) return false;
     }
 
     // 4. Closer Assignment filter

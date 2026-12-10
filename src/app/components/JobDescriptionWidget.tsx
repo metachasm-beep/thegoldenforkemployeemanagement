@@ -1,6 +1,55 @@
 import { Info } from 'lucide-react';
 
 export default function JobDescriptionWidget({ role }: { role: string }) {
+  if (role === 'Kraftshala Student') {
+    return (
+      <div className="text-xs text-gray-600 dark:text-gray-400 space-y-3">
+        <h3 className="font-bold text-gray-900 dark:text-white flex items-center gap-2">
+          <span className="w-5 h-5 rounded bg-teal-50 dark:bg-teal-900/30 flex items-center justify-center text-teal-600 dark:text-teal-400">
+            <Info size={12} />
+          </span>
+          Role: Kraftshala Sales Student
+        </h3>
+        <p className="leading-relaxed">
+          Live industry sales project in partnership with <strong>Kraftshala</strong> (~4-week
+          cohort sprint). Prospect hospitality venues, run live product demos, and close Golden Fork
+          annual subscriptions.
+        </p>
+
+        <h4 className="font-semibold text-gray-800 dark:text-gray-200 mt-2">
+          Project Scope &amp; Hygiene:
+        </h4>
+        <ul className="list-disc pl-4 space-y-1">
+          <li>
+            <strong>Lead Logging:</strong> Log every venue visit, phone number, demo, and follow-up
+            in CRM.
+          </li>
+          <li>
+            <strong>Cohort Support:</strong> Coordinate in <code>#kraftshala-cohort</code> and{' '}
+            <code>#field-pipeline-feed</code>.
+          </li>
+          <li>
+            <strong>Leaderboard:</strong> Compete on the dedicated{' '}
+            <strong>Kraftshala Cohort Leaderboard</strong> tab.
+          </li>
+        </ul>
+
+        <h4 className="font-semibold text-gray-800 dark:text-gray-200 mt-2">
+          Incentive Structure:
+        </h4>
+        <ul className="list-disc pl-4 space-y-1">
+          <li>
+            <strong>Sales Incentive:</strong> <strong>10% of closed sales</strong> (settled Net
+            Annual Subscription Revenue).
+          </li>
+          <li>
+            <strong>Base Fee:</strong> ₹0 fixed salary (academic live project cohort).
+          </li>
+        </ul>
+      </div>
+    );
+  }
+
   if (role === 'Part-Time Sales Executive') {
     return (
       <div className="text-xs text-gray-600 dark:text-gray-400 space-y-3">

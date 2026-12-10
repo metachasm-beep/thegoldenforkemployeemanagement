@@ -13,11 +13,21 @@ export default function PayrollTable({ reports }: { reports: SalaryReport[] }) {
   } | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
+  const [segment, setSegment] = useState<'core' | 'kraftshala' | 'all'>('core');
   const itemsPerPage = 6;
 
-  const filteredReports = reports.filter((report) =>
-    report.employeeName.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const coreCount = reports.filter((r) => !r.isKraftshala).length;
+  const kraftshalaCount = reports.filter((r) => r.isKraftshala).length;
+
+  const filteredReports = reports.filter((report) => {
+    if (segment === 'core' && report.isKraftshala) return false;
+    if (segment === 'kraftshala' && !report.isKraftshala) return false;
+    const q = searchQuery.toLowerCase();
+    return (
+      report.employeeName.toLowerCase().includes(q) ||
+      (report.cohortName || '').toLowerCase().includes(q)
+    );
+  });
 
   const sortedReports = [...filteredReports].sort((a, b) => {
     if (!sortConfig) return 0;
@@ -56,10 +66,58 @@ export default function PayrollTable({ reports }: { reports: SalaryReport[] }) {
 
   return (
     <div className="overflow-x-auto rounded-2xl border border-gray-100 dark:border-gray-800 shadow-inner bg-gray-50/50 dark:bg-gray-900/50">
-      <div className="p-4 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 flex justify-between items-center gap-4">
-        <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100 hidden sm:block">
-          Master Payroll Ledger
-        </h3>
+      <div className="p-4 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 flex flex-wrap justify-between items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100 hidden sm:block">
+            Master Payroll Ledger
+          </h3>
+          {kraftshalaCount > 0 && (
+            <div className="inline-flex items-center p-1 rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setSegment('core');
+                  setCurrentPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg transition-colors ${
+                  segment === 'core'
+                    ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-300 shadow-xs'
+                    : 'text-gray-500 hover:text-gray-800 dark:text-gray-400'
+                }`}
+              >
+                Core Staff ({coreCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSegment('kraftshala');
+                  setCurrentPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg transition-colors ${
+                  segment === 'kraftshala'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-gray-500 hover:text-gray-800 dark:text-gray-400'
+                }`}
+              >
+                🎓 Kraftshala ({kraftshalaCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSegment('all');
+                  setCurrentPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg transition-colors ${
+                  segment === 'all'
+                    ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-300 shadow-xs'
+                    : 'text-gray-500 hover:text-gray-800 dark:text-gray-400'
+                }`}
+              >
+                All ({reports.length})
+              </button>
+            </div>
+          )}
+        </div>
         <div className="relative w-full sm:w-72">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
           <Input
@@ -148,6 +206,16 @@ export default function PayrollTable({ reports }: { reports: SalaryReport[] }) {
                           Part-Time
                         </span>
                       )}
+                      {report.isCloser && (
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                          Closer
+                        </span>
+                      )}
+                      {report.isKraftshala && (
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                          🎓 Kraftshala{report.cohortName ? ` • ${report.cohortName}` : ''}
+                        </span>
+                      )}
                     </div>
                     {report.tierStatusLabel && (
                       <p className="text-[11px] font-normal text-gray-500 dark:text-gray-400 mt-0.5">
@@ -162,7 +230,11 @@ export default function PayrollTable({ reports }: { reports: SalaryReport[] }) {
                   ₹{report.baseSalary.toLocaleString('en-IN')}
                   <Info className="w-4 h-4 text-gray-300 hover:text-blue-500 cursor-help" />
                   <div className="absolute bottom-full mb-2 left-0 w-56 bg-gray-900 text-white text-xs p-2.5 rounded-lg opacity-0 group-hover/tooltip:opacity-100 transition-opacity pointer-events-none z-10 shadow-xl">
-                    {report.isPartTime
+                    {report.isKraftshala
+                      ? `Kraftshala Project Student (~4 Wks): ₹0 base salary + ${report.kraftshalaIncentivePercent || 10}% of closed Net Annual Revenue. Excluded from HR hiring counts.`
+                      : report.isCloser
+                      ? `Closer: ₹30k probation (2 mo) / ₹60k post-probation + ${report.closerIncentivePercent || 10}% of closed Net Annual Revenue.`
+                      : report.isPartTime
                       ? 'Part-Time: ₹18k Month 2+ base (at ≥ ₹59,950 Net Rev + 15 Demos) or ₹6k Month 1 probation fee. Under-quota pays 30% of Net Annual Revenue.'
                       : `Full-Time Target: ${report.target} sales. Standard base (₹45k) if met. Probation base (₹15k) if missed.`}
                   </div>

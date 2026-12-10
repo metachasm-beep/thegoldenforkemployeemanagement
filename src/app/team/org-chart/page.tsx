@@ -17,6 +17,12 @@ const ROLE_STYLE: Record<string, { avatar: string; badge: string; badgeText: str
     badgeText: 'Manager',
     dot: 'bg-violet-400 shadow-[0_0_10px_theme(colors.violet.400)]',
   },
+  COO: {
+    avatar: 'from-fuchsia-600 to-purple-600',
+    badge: 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/30',
+    badgeText: 'COO',
+    dot: 'bg-fuchsia-400 shadow-[0_0_10px_theme(colors.fuchsia.400)]',
+  },
   HR: {
     avatar: 'from-sky-500 to-cyan-500',
     badge: 'bg-sky-500/20 text-sky-200 border border-sky-400/30',
@@ -29,6 +35,12 @@ const ROLE_STYLE: Record<string, { avatar: string; badge: string; badgeText: str
     badgeText: 'Team Lead',
     dot: 'bg-amber-400 shadow-[0_0_10px_theme(colors.amber.400)]',
   },
+  Closer: {
+    avatar: 'from-rose-500 to-pink-500',
+    badge: 'bg-rose-500/20 text-rose-200 border border-rose-400/30',
+    badgeText: 'Closer',
+    dot: 'bg-rose-400 shadow-[0_0_10px_theme(colors.rose.400)]',
+  },
   'Sales Executive': {
     avatar: 'from-emerald-500 to-teal-500',
     badge: 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30',
@@ -40,6 +52,12 @@ const ROLE_STYLE: Record<string, { avatar: string; badge: string; badgeText: str
     badge: 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30',
     badgeText: 'Part-Time Exec',
     dot: 'bg-cyan-400 shadow-[0_0_10px_theme(colors.cyan.400)]',
+  },
+  'Kraftshala Student': {
+    avatar: 'from-teal-500 to-emerald-500',
+    badge: 'bg-teal-500/20 text-teal-200 border border-teal-400/30',
+    badgeText: '🎓 Kraftshala',
+    dot: 'bg-teal-400 shadow-[0_0_10px_theme(colors.teal.400)]',
   },
 };
 
@@ -63,22 +81,35 @@ function getChildren(employee: Employee, allEmployees: Employee[]) {
   // Fallback seniority hierarchy if DB lacks managerId links
   // Prevent duplication by only attaching reports to the FIRST Manager/Team Lead
   const isFirstManager = allEmployees.find(e => e.role === 'Manager')?.id === employee.id;
+  const isFirstCOO = allEmployees.find(e => e.role === 'COO')?.id === employee.id;
   const isFirstTeamLead = allEmployees.find(e => e.role === 'Team Lead')?.id === employee.id;
   const isFirstHR = allEmployees.find(e => e.role === 'HR')?.id === employee.id;
   
   const hasTeamLead = allEmployees.some(e => e.role === 'Team Lead');
+  const hasCOO = allEmployees.some(e => e.role === 'COO');
 
   if (employee.role === 'Manager' && isFirstManager) {
-    return allEmployees.filter(e => e.role === 'HR' || e.role === 'Team Lead');
+    return allEmployees.filter(
+      e => e.role === 'COO' || e.role === 'HR' || e.role === 'Team Lead' || (!hasCOO && e.role === 'Closer')
+    );
+  }
+  if (employee.role === 'COO' && isFirstCOO) {
+    return allEmployees.filter(e => e.role === 'Closer');
   }
   if (employee.role === 'Team Lead' && isFirstTeamLead) {
     return allEmployees.filter(
-      e => e.role === 'Sales Executive' || e.role === 'Part-Time Sales Executive'
+      e =>
+        e.role === 'Sales Executive' ||
+        e.role === 'Part-Time Sales Executive' ||
+        e.role === 'Kraftshala Student'
     );
   }
   if (employee.role === 'HR' && isFirstHR && !hasTeamLead) {
     return allEmployees.filter(
-      e => e.role === 'Sales Executive' || e.role === 'Part-Time Sales Executive'
+      e =>
+        e.role === 'Sales Executive' ||
+        e.role === 'Part-Time Sales Executive' ||
+        e.role === 'Kraftshala Student'
     );
   }
   return [];

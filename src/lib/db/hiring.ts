@@ -1,6 +1,7 @@
 import { Employee } from '@/types';
-import { prisma } from '@/lib/prisma';
-import { HiringRecord, toIstDateKey } from '@/lib/hiringMetrics';
+import { prisma } from '../prisma';
+import { HiringRecord, toIstDateKey } from '../hiringMetrics';
+import { isExcludedFromHrHiring } from '../kraftshala';
 
 const EXCLUDED_NAMES = new Set(['paul marandi', 'golden fork bot']);
 
@@ -47,6 +48,15 @@ export function buildHiringRecords(
       continue;
     }
 
+    // Never count Kraftshala partner students (or students later converted to staff) as HR / org hires
+    if (
+      isExcludedFromHrHiring(parsed) ||
+      isExcludedFromHrHiring({ role: hiredEmployeeRole }) ||
+      isExcludedFromHrHiring(activeHired)
+    ) {
+      continue;
+    }
+
     if (seenEmployeeIds.has(hiredEmployeeId)) {
       continue;
     }
@@ -81,6 +91,7 @@ export function buildHiringRecords(
     if (!emp.startDate) continue;
     if (EXCLUDED_NAMES.has(emp.name.trim().toLowerCase())) continue;
     if (emp.role.toLowerCase().includes('bot')) continue;
+    if (isExcludedFromHrHiring(emp)) continue;
 
     const dateIST = toIstDateKey(emp.startDate);
     records.push({

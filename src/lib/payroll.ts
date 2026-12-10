@@ -10,6 +10,12 @@ import {
   calculateCloserMonthlyCompensation,
   CLOSER_CONSTANTS,
 } from './closerEngine';
+import {
+  calculateKraftshalaCompensation,
+  getKraftshalaMeta,
+  isKraftshalaEmployee,
+  KRAFTSHALA_CONSTANTS,
+} from './kraftshala';
 
 export type PayrollContext = {
   conversions: number;
@@ -151,6 +157,7 @@ export function derivePayrollContext(
   }
 
   const partTime = isPartTimeEmployee(emp);
+  const kraftshala = isKraftshalaEmployee(emp);
 
   // Probation logic
   const effectiveProbationDuration = closer
@@ -159,7 +166,7 @@ export function derivePayrollContext(
   let isMonthOne = monthsSinceJoin < effectiveProbationDuration;
 
   // Full-time relegation logic (applies only to Full-Time Sales Executives / Team Leads)
-  if (!partTime && !closer && !isMonthOne && lastMonthSales < 5 && !joinedThisMonth) {
+  if (!partTime && !closer && !kraftshala && !isMonthOne && lastMonthSales < 5 && !joinedThisMonth) {
     isMonthOne = true;
   }
 
@@ -200,11 +207,62 @@ export function generateSalaryReport(
 
     const partTime = isPartTimeEmployee(emp);
     const closer = isCloserEmployee(emp);
+    const kraftshala = isKraftshalaEmployee(emp);
 
     const empInvoices = invoices.filter((i) => i.employeeId === emp.id);
     const latestInvoice = empInvoices.sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     )[0];
+
+    if (kraftshala) {
+      const meta = getKraftshalaMeta(emp);
+      // For Kraftshala students, calculate 10% across all converted deals they own (their project is ~4 weeks)
+      const allSourcedLeads = leads.filter((l) => l.employeeId === emp.id);
+      const allCreditedConverted = leads.filter(
+        (l) => getLeadConversionOwnerId(l) === emp.id && l.status === 'Converted'
+      );
+      const allVerifiedDemos = allSourcedLeads.filter((l) => isLeadVerifiedDemo(l)).length;
+      const totalCreditedRevenue = allCreditedConverted.reduce(
+        (sum, l) => sum + getLeadNetAnnualRevenue(l),
+        0
+      );
+      const ksComp = calculateKraftshalaCompensation({
+        incentivePercent: emp.commissionRate || KRAFTSHALA_CONSTANTS.INCENTIVE_PERCENT,
+        netRevenueClosed: totalCreditedRevenue,
+        conversions: allCreditedConverted.length,
+      });
+
+      return {
+        employeeId: emp.id,
+        employeeName: emp.name,
+        role: emp.role,
+        isPartTime: false,
+        isCloser: false,
+        isKraftshala: true,
+        kraftshalaIncentivePercent: ksComp.incentivePercent,
+        cohortName: meta.cohortName,
+        partnerOrg: meta.partnerOrg,
+        projectStartDate: meta.projectStartDate,
+        projectEndDate: meta.projectEndDate,
+        avatarUrl: emp.avatarUrl,
+        panNumber: (emp as any).panNumber,
+        aadhaarNumber: (emp as any).aadhaarNumber,
+        invoiceId: latestInvoice ? latestInvoice.id : undefined,
+        baseSalary: 0,
+        conversions: allCreditedConverted.length,
+        leads: allSourcedLeads.length,
+        verifiedDemos: allVerifiedDemos,
+        netRevenueThisMonth: totalCreditedRevenue,
+        cumulativeNetRevenue: totalCreditedRevenue,
+        tierStatusLabel: ksComp.tierStatusLabel,
+        commission: ksComp.incentivePayout,
+        grossPayout: ksComp.grossPayout,
+        tdsDeduction: ksComp.tdsDeduction,
+        totalPayout: ksComp.totalPayout,
+        target: emp.target || KRAFTSHALA_CONSTANTS.DEFAULT_TARGET,
+        willTerminate: false,
+      };
+    }
 
     if (closer) {
       const closerComp = calculateCloserMonthlyCompensation({

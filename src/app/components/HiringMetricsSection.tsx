@@ -131,7 +131,8 @@ export default function HiringMetricsSection({
                 hires ({analytics.monthly.percent}%) •{' '}
                 {analytics.monthly.remaining > 0
                   ? `${analytics.monthly.remaining} remaining`
-                  : 'Target achieved!'}
+                  : 'Target achieved!'}{' '}
+                • Excludes Kraftshala partner students
               </p>
             </div>
           </div>
@@ -261,7 +262,7 @@ export default function HiringMetricsSection({
             <strong className="text-indigo-700 dark:text-indigo-300">
               {HR_HIRING_TARGETS.MONTHLY_AIM} hirings / month
             </strong>{' '}
-            HR aim ({analytics.monthly.monthLabel}, IST).
+            HR aim ({analytics.monthly.monthLabel}, IST) — excludes Kraftshala partner students.
           </p>
         </div>
 

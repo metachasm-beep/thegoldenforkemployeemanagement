@@ -120,7 +120,7 @@ export default function ManagerView({
           <span className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
             📜
           </span>
-          Payout &amp; Probation Rules (Full-Time, Part-Time &amp; Closer)
+          Payout &amp; Probation Rules (Full-Time, Part-Time, Closer &amp; Kraftshala)
         </h2>
         <span className="text-xs font-mono font-semibold px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
           Part-Time Ref: {PT_SALES_CONSTANTS.DOCUMENT_REF}
@@ -321,6 +321,63 @@ export default function ManagerView({
               <li>
                 Mandatory EOD report due <strong>9:00 PM IST</strong> (unworked count flagged to
                 COO)
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      {/* Kraftshala Partner Students (~4-Week Live Sales Project) */}
+      <div className="pt-4 border-t border-gray-200/70 dark:border-gray-800">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400 mb-3">
+          D. Kraftshala Partner Students (~4-Week Live Sales Project)
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm text-gray-700 dark:text-gray-300">
+          <div className="bg-teal-50/50 dark:bg-teal-950/20 p-4 rounded-xl border border-teal-100 dark:border-teal-900/40">
+            <h4 className="font-bold text-gray-900 dark:text-white mb-2">
+              10% Sales Incentive (No Base)
+            </h4>
+            <ul className="list-disc pl-4 space-y-1.5 text-xs">
+              <li>
+                <span className="font-semibold text-teal-700 dark:text-teal-300">Base Salary:</span>{' '}
+                <strong>₹0 / month</strong> (no probation lock or relegation)
+              </li>
+              <li>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                  Sales Incentive:
+                </span>{' '}
+                <strong>10% of closed sales</strong> (settled Net Annual Revenue on deals closed
+                directly by the student)
+              </li>
+            </ul>
+          </div>
+          <div className="bg-teal-50/50 dark:bg-teal-950/20 p-4 rounded-xl border border-teal-100 dark:border-teal-900/40">
+            <h4 className="font-bold text-gray-900 dark:text-white mb-2">
+              HR Hiring Exclusion &amp; Conversion
+            </h4>
+            <ul className="list-disc pl-4 space-y-1.5 text-xs">
+              <li>
+                Managers, COO &amp; HR can onboard cohorts, but students are{' '}
+                <strong>never counted as HR hires</strong> (excluded from 30/mo hiring aim)
+              </li>
+              <li>
+                Converting a top student to an official role (Part-Time, Full-Time, or Closer) also{' '}
+                <strong>does not count</strong> toward HR&apos;s monthly hiring target
+              </li>
+            </ul>
+          </div>
+          <div className="bg-teal-50/50 dark:bg-teal-950/20 p-4 rounded-xl border border-teal-100 dark:border-teal-900/40">
+            <h4 className="font-bold text-gray-900 dark:text-white mb-2">
+              ~4-Week Sprint &amp; Manual Offboarding
+            </h4>
+            <ul className="list-disc pl-4 space-y-1.5 text-xs">
+              <li>
+                Default project duration is <strong>4 weeks (28 days)</strong> tracked per cohort
+                with mentor scorecard CSV export
+              </li>
+              <li>
+                CRM access stays <strong>open until manually offboarded</strong>; leads retain full
+                student &amp; cohort attribution post-offboarding
               </li>
             </ul>
           </div>

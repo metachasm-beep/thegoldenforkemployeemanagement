@@ -6,9 +6,12 @@ import { redirect } from 'next/navigation';
 import EmployeeForm from '../components/EmployeeForm';
 import EditEmployeeModal from '../components/EditEmployeeModal';
 import HiringMetricsSection from '../components/HiringMetricsSection';
+import KraftshalaCohortManager from '../components/KraftshalaCohortManager';
 import { getEmployees } from '@/lib/db/employees';
 import { getLeads } from '@/lib/db/leads';
 import { buildHiringRecords } from '@/lib/db/hiring';
+import { toIstDateKey } from '@/lib/hiringMetrics';
+import { isKraftshalaEmployee } from '@/lib/kraftshala';
 import { generateSalaryReport } from '@/lib/payroll';
 import { offboardEmployee, forceLogoutEmployee } from '@/services/employeeService';
 import Link from 'next/link';
@@ -17,6 +20,20 @@ import ClientDate from '../components/ClientDate';
 import { prisma } from '@/lib/prisma';
 import { getCustomFieldDefinitions } from '@/services/customFieldService';
 import { Phone, Mail } from 'lucide-react';
+
+const INTERNAL_KRAFTSHALA_KEYS = new Set([
+  'partnerOrg',
+  'isPartnerStudent',
+  'excludeFromHrHiring',
+  'cohortName',
+  'projectStartDate',
+  'projectEndDate',
+  'mentorContact',
+  'convertedFromPartner',
+  'convertedFromCohort',
+  'convertedAt',
+  'convertedByName',
+]);
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -53,11 +70,17 @@ export default async function TeamPage() {
     ? allEmployees
     : allEmployees.filter(e => e.managerId === (session.user as any).employeeId);
 
+  const coreEmployees = employees.filter((e) => !isKraftshalaEmployee(e));
+  const todayIST = toIstDateKey(new Date());
+  const teamLeads = allEmployees.filter((e) => e.role === 'Team Lead');
+
   const hiringRecords = isManager ? buildHiringRecords(createEmployeeLogs, allEmployees) : [];
   const reports = generateSalaryReport(employees, leads);
 
-  // Determine Top Performer
-  let topPerformers = [...reports].sort((a,b) => b.conversions - a.conversions);
+  // Determine Top Performer among Core Staff
+  const topPerformers = [...reports]
+    .filter((r) => !r.isKraftshala)
+    .sort((a, b) => b.conversions - a.conversions);
 
   return (
     <DashboardLayout role={role}>
@@ -65,7 +88,7 @@ export default async function TeamPage() {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
             <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 text-balance">Team Directory</h1>
-            <p className="text-gray-500 dark:text-gray-400 mt-1 text-pretty">Manage employees, view payroll, and handle offboarding.</p>
+            <p className="text-gray-500 dark:text-gray-400 mt-1 text-pretty">Manage employees, Kraftshala project cohorts, payroll, and offboarding.</p>
           </div>
           
           <Link 
@@ -84,23 +107,41 @@ export default async function TeamPage() {
             referenceNowIso={new Date().toISOString()}
           />
         )}
+
+        {/* Dedicated Kraftshala Partner Cohorts Manager (Excluded from HR Hiring Counts) */}
+        <KraftshalaCohortManager
+          employees={employees}
+          teamLeads={teamLeads}
+          leads={leads}
+          pendingOffboardIds={pendingOffboards.map((r) => r.employeeId)}
+          customFieldDefs={employeeCustomFields}
+          currentUserRole={role}
+          todayIST={todayIST}
+        />
         
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           
           {isManager && (
             <div className="lg:col-span-1">
-              <EmployeeForm teamLeads={allEmployees.filter(e => e.role === 'Team Lead')} currentUserRole={role} customFieldDefs={employeeCustomFields} />
+              <EmployeeForm teamLeads={teamLeads} currentUserRole={role} customFieldDefs={employeeCustomFields} />
             </div>
           )}
 
           <div className={isManager ? "lg:col-span-2" : "lg:col-span-3"}>
             <section className="bg-white dark:bg-gray-900 p-8 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800">
-              <h2 className="text-xl font-bold mb-6 text-gray-800 dark:text-gray-200 text-balance">Active Employees</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                <h2 className="text-xl font-bold text-gray-800 dark:text-gray-200 text-balance">
+                  Active Employees (Core Staff)
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 tabular-nums">
+                  {coreEmployees.length} Active
+                </span>
+              </div>
               <div className="space-y-4">
-                {employees.length === 0 && (
-                  <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-8">No active employees found.</p>
+                {coreEmployees.length === 0 && (
+                  <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-8">No active core employees found.</p>
                 )}
-                {employees.map(emp => {
+                {coreEmployees.map(emp => {
                   const r = reports.find(r => r.employeeId === emp.id);
                   const offboardWithId = offboardEmployee.bind(null, emp.id);
                   const isTopPerformer = isManager && topPerformers && topPerformers[0]?.employeeId === emp.id && r && r.conversions > 0;
@@ -110,6 +151,9 @@ export default async function TeamPage() {
                     (emp.customFields?.mobile as string) ||
                     (emp.customFields?.Phone as string) ||
                     '';
+                  const convertedFromKraftshala =
+                    String(emp.customFields?.convertedFromPartner || '').toLowerCase() === 'kraftshala';
+                  const convertedCohort = String(emp.customFields?.convertedFromCohort || '').trim();
                   
                   return (
                     <div key={emp.id} className={`w-full p-4 rounded-xl border ${isTopPerformer ? 'border-green-400 dark:border-green-600 bg-green-50 dark:bg-green-900/10' : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50'} flex flex-col md:flex-row justify-between items-start md:items-center gap-4 transition-colors`}>
@@ -123,6 +167,14 @@ export default async function TeamPage() {
                             <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-200/70 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
                               {emp.role}
                             </span>
+                            {convertedFromKraftshala && (
+                              <span
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800"
+                                title="Converted from Kraftshala Partner Program (excluded from HR monthly hiring quota)"
+                              >
+                                🎓 Ex-Kraftshala{convertedCohort ? ` • ${convertedCohort}` : ''}
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-500 dark:text-gray-400 mt-1">
                             <a
@@ -162,6 +214,8 @@ export default async function TeamPage() {
                                 if (v === null || v === undefined || v === '') return null;
                                 // Skip phone keys already shown in the primary contact line
                                 if (['phone', 'phoneNumber', 'mobile', 'Phone'].includes(k)) return null;
+                                // Skip internal Kraftshala metadata keys
+                                if (INTERNAL_KRAFTSHALA_KEYS.has(k)) return null;
                                 // Render chatStatus object ({ text, emoji, updatedAt }) safely as a status pill
                                 if (k === 'chatStatus' && typeof v === 'object') {
                                   const statusObj = v as { text?: string; emoji?: string };
@@ -206,7 +260,7 @@ export default async function TeamPage() {
 
                       {isManager && (
                         <div className="flex gap-2 flex-wrap items-center">
-                          <EditEmployeeModal employee={emp} teamLeads={allEmployees.filter(e => e.role === 'Team Lead')} customFieldDefs={employeeCustomFields} />
+                          <EditEmployeeModal employee={emp} teamLeads={teamLeads} customFieldDefs={employeeCustomFields} />
                           {role === 'Manager' && (
                             <Link href={`/team/impersonate/${emp.id}`} className="px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 hover:bg-blue-200 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-400 rounded-lg text-sm font-medium transition-colors">
                               Log in

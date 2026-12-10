@@ -4,6 +4,7 @@ export type EmployeeRole =
   | 'Team Lead'
   | 'Sales Executive'
   | 'Part-Time Sales Executive'
+  | 'Kraftshala Student'
   | 'Closer'
   | 'HR';
 
@@ -82,6 +83,12 @@ export type SalaryReport = {
   role?: string;
   isPartTime?: boolean;
   isCloser?: boolean;
+  isKraftshala?: boolean;
+  kraftshalaIncentivePercent?: number;
+  cohortName?: string | null;
+  partnerOrg?: string | null;
+  projectStartDate?: string | null;
+  projectEndDate?: string | null;
   closerIncentivePercent?: number;
   isProbationPeriod?: boolean;
   probationDuration?: number;

@@ -8,6 +8,7 @@ import { PT_SALES_SCHEDULE_A, PT_SALES_CONSTANTS } from '@/lib/compensation';
 export default function EarningsCard({ report }: { report: SalaryReport }) {
   const isPartTime = Boolean(report.isPartTime);
   const isCloser = Boolean(report.isCloser);
+  const isKraftshala = Boolean(report.isKraftshala);
 
   const progress = useMemo(() => {
     if (isPartTime) {
@@ -56,6 +57,12 @@ export default function EarningsCard({ report }: { report: SalaryReport }) {
                 Closer • {report.isProbationPeriod ? '2-Mo Probation (₹30k)' : 'Post-Probation (₹60k)'} + {report.closerIncentivePercent || 10}% Sales Incentive
               </span>
             )}
+            {isKraftshala && (
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-teal-500/20 text-teal-200 border border-teal-400/30">
+                🎓 Kraftshala Project • {report.cohortName || '4-Week Cohort'} •{' '}
+                {report.kraftshalaIncentivePercent || 10}% of Closed Sales
+              </span>
+            )}
           </div>
 
           <p
@@ -65,7 +72,7 @@ export default function EarningsCard({ report }: { report: SalaryReport }) {
             ₹{report.totalPayout.toLocaleString('en-IN')}
           </p>
 
-          {(isPartTime || isCloser) && report.tierStatusLabel && (
+          {(isPartTime || isCloser || isKraftshala) && report.tierStatusLabel && (
             <p className="text-xs text-amber-300 font-semibold mb-4 bg-white/5 border border-white/10 px-3 py-1.5 rounded-xl inline-block">
               {report.tierStatusLabel}
             </p>
@@ -74,7 +81,9 @@ export default function EarningsCard({ report }: { report: SalaryReport }) {
           <div className="grid grid-cols-2 gap-2.5 md:gap-4 mb-5">
             <div className="bg-white/10 backdrop-blur-md p-3 md:p-4 rounded-xl md:rounded-2xl border border-white/10 min-w-0">
               <p className="text-indigo-200 text-[10px] md:text-xs uppercase tracking-wider mb-0.5 truncate">
-                {isCloser
+                {isKraftshala
+                  ? 'Project Base Fee'
+                  : isCloser
                   ? report.isProbationPeriod
                     ? 'Probation Salary (2 Mo)'
                     : 'Post-Probation Salary'
@@ -88,7 +97,9 @@ export default function EarningsCard({ report }: { report: SalaryReport }) {
             </div>
             <div className="bg-white/10 backdrop-blur-md p-3 md:p-4 rounded-xl md:rounded-2xl border border-white/10 min-w-0">
               <p className="text-indigo-200 text-[10px] md:text-xs uppercase tracking-wider mb-0.5 truncate">
-                {isCloser
+                {isKraftshala
+                  ? `${report.kraftshalaIncentivePercent || 10}% Closed Sales Incentive`
+                  : isCloser
                   ? `${report.closerIncentivePercent || 10}% Closed Sales Incentive`
                   : isPartTime
                   ? 'Commissions & Accelerator'
@@ -100,7 +111,24 @@ export default function EarningsCard({ report }: { report: SalaryReport }) {
             </div>
           </div>
 
-          {isCloser ? (
+          {isKraftshala ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                <p className="text-indigo-200 text-[10px] uppercase tracking-wider">Leads Logged</p>
+                <p className="text-lg font-black text-white mt-0.5 tabular-nums">{report.leads}</p>
+              </div>
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                <p className="text-indigo-200 text-[10px] uppercase tracking-wider">Closed Deals</p>
+                <p className="text-lg font-black text-white mt-0.5 tabular-nums">{report.conversions}</p>
+              </div>
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3 col-span-2 sm:col-span-1">
+                <p className="text-indigo-200 text-[10px] uppercase tracking-wider">Closed Net Revenue</p>
+                <p className="text-lg font-black text-emerald-300 mt-0.5 tabular-nums">
+                  ₹{(report.netRevenueThisMonth || 0).toLocaleString('en-IN')}
+                </p>
+              </div>
+            </div>
+          ) : isCloser ? (
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="bg-white/5 border border-white/10 rounded-xl p-3">
                 <p className="text-indigo-200 text-[10px] uppercase tracking-wider">Closed Deals (This Cycle)</p>
@@ -225,6 +253,59 @@ export default function EarningsCard({ report }: { report: SalaryReport }) {
           </div>
         </div>
       </div>
+
+      {/* KRAFTSHALA 10% SALES INCENTIVE REFERENCE MATRIX */}
+      {isKraftshala && (
+        <div className="bg-white dark:bg-gray-900 p-6 rounded-3xl border border-teal-200 dark:border-teal-800/60 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                Kraftshala Student 10% Incentive Breakdown (thegoldenfork.de)
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Earn <strong>{report.kraftshalaIncentivePercent || 10}%</strong> of settled Net
+                Annual Subscription Revenue on every deal you close during your ~4-week project.
+              </p>
+            </div>
+            {report.projectStartDate && report.projectEndDate && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                <Clock className="w-3.5 h-3.5" /> {report.projectStartDate} → {report.projectEndDate}
+              </span>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-gray-200 dark:border-gray-800 text-gray-500 uppercase text-[10px]">
+                  <th className="py-2.5 px-3">Module / Suite</th>
+                  <th className="py-2.5 px-3">Net Annual (Excl. GST)</th>
+                  <th className="py-2.5 px-3">Your {report.kraftshalaIncentivePercent || 10}% Incentive</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                {PT_SALES_SCHEDULE_A.filter((m) => m.code !== 'HOTEL_PMS_BUNDLED_11999').map((mod) => {
+                  const pct = (report.kraftshalaIncentivePercent || 10) / 100;
+                  const studentComm = Math.round(mod.netAnnualPrice * pct);
+                  return (
+                    <tr key={mod.code} className="hover:bg-gray-50/60 dark:hover:bg-gray-800/30">
+                      <td className="py-2.5 px-3 font-bold text-gray-900 dark:text-white">
+                        {mod.shortName}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-gray-700 dark:text-gray-300">
+                        ₹{mod.netAnnualPrice.toLocaleString('en-IN')}/yr
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        ₹{studentComm.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* SCHEDULE A MATRIX FOR PART-TIME SALES EXECUTIVES */}
       {isPartTime && (

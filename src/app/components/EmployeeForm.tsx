@@ -4,12 +4,20 @@ import { useState } from 'react';
 import { addEmployee } from '@/services/employeeService';
 import { toast } from 'sonner';
 import { Employee, CustomFieldDefinition } from '@/types';
+import { toIstDateKey } from '@/lib/hiringMetrics';
+import {
+  addDaysToIstDateKey,
+  KRAFTSHALA_CONSTANTS,
+  KRAFTSHALA_ROLE,
+} from '@/lib/kraftshala';
 import CustomFieldsRenderer from './CustomFieldsRenderer';
+
+const EMPTY_CUSTOM_FIELDS: CustomFieldDefinition[] = [];
 
 export default function EmployeeForm({
   teamLeads,
   currentUserRole,
-  customFieldDefs = [],
+  customFieldDefs = EMPTY_CUSTOM_FIELDS,
 }: {
   teamLeads: Employee[];
   currentUserRole?: string;
@@ -19,16 +27,23 @@ export default function EmployeeForm({
 
   const availableRoles =
     currentUserRole === 'HR'
-      ? ['Sales Executive', 'Part-Time Sales Executive', 'Closer', 'Team Lead']
+      ? ['Sales Executive', 'Part-Time Sales Executive', 'Closer', 'Team Lead', KRAFTSHALA_ROLE]
       : [
           'Sales Executive',
           'Part-Time Sales Executive',
           'Closer',
           'Team Lead',
+          KRAFTSHALA_ROLE,
           'HR',
           'COO',
           'Manager',
         ];
+
+  const defaultTodayIST = toIstDateKey(new Date());
+  const defaultEndIST = addDaysToIstDateKey(
+    defaultTodayIST,
+    KRAFTSHALA_CONSTANTS.DEFAULT_DURATION_DAYS
+  );
 
   const [formData, setFormData] = useState({
     name: '',
@@ -41,6 +56,10 @@ export default function EmployeeForm({
     target: '5',
     probationDuration: '1',
     managerId: '',
+    cohortName: '',
+    projectStartDate: defaultTodayIST,
+    projectEndDate: defaultEndIST,
+    mentorContact: '',
   });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
@@ -68,6 +87,24 @@ export default function EmployeeForm({
           probationDuration: '2',
         }));
         return;
+      } else if (value === KRAFTSHALA_ROLE) {
+        setFormData((prev) => ({
+          ...prev,
+          role: value,
+          baseSalary: '0',
+          probationSalary: '0',
+          commissionRate: String(KRAFTSHALA_CONSTANTS.INCENTIVE_PERCENT),
+          target: String(KRAFTSHALA_CONSTANTS.DEFAULT_TARGET),
+          probationDuration: '0',
+          projectStartDate: prev.projectStartDate || defaultTodayIST,
+          projectEndDate:
+            prev.projectEndDate ||
+            addDaysToIstDateKey(
+              prev.projectStartDate || defaultTodayIST,
+              KRAFTSHALA_CONSTANTS.DEFAULT_DURATION_DAYS
+            ),
+        }));
+        return;
       } else if (value === 'Sales Executive') {
         setFormData((prev) => ({
           ...prev,
@@ -81,16 +118,26 @@ export default function EmployeeForm({
         return;
       }
     }
+    if (name === 'projectStartDate' && value) {
+      setFormData((prev) => ({
+        ...prev,
+        projectStartDate: value,
+        projectEndDate: addDaysToIstDateKey(value, KRAFTSHALA_CONSTANTS.DEFAULT_DURATION_DAYS),
+      }));
+      return;
+    }
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
+    const wasKraftshala = formData.role === KRAFTSHALA_ROLE;
     const form = e.target as HTMLFormElement;
     const fd = new FormData(form);
     const res = await addEmployee(fd);
     if (res?.success) {
+      const nextToday = toIstDateKey(new Date());
       setFormData({
         name: '',
         role: '',
@@ -102,8 +149,19 @@ export default function EmployeeForm({
         target: '5',
         probationDuration: '1',
         managerId: '',
+        cohortName: '',
+        projectStartDate: nextToday,
+        projectEndDate: addDaysToIstDateKey(
+          nextToday,
+          KRAFTSHALA_CONSTANTS.DEFAULT_DURATION_DAYS
+        ),
+        mentorContact: '',
       });
-      toast.success('Employee onboarded successfully!');
+      toast.success(
+        wasKraftshala
+          ? 'Kraftshala student added (excluded from HR hire count)!'
+          : 'Employee onboarded successfully!'
+      );
     } else {
       toast.error(res?.error || 'Failed to onboard employee. Email might already exist.');
     }
@@ -112,11 +170,12 @@ export default function EmployeeForm({
 
   const isPartTimeSelected = formData.role === 'Part-Time Sales Executive';
   const isCloserSelected = formData.role === 'Closer';
+  const isKraftshalaSelected = formData.role === KRAFTSHALA_ROLE;
 
   return (
     <section className="bg-white dark:bg-gray-900 p-8 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800">
       <h2 className="text-xl font-bold mb-6 text-gray-800 dark:text-gray-100 text-balance">
-        Onboard New Hire
+        {isKraftshalaSelected ? 'Add Kraftshala Student' : 'Onboard New Hire'}
       </h2>
 
       <form onSubmit={handleSubmit} className="w-full space-y-6">
@@ -154,7 +213,7 @@ export default function EmployeeForm({
                 </option>
                 {availableRoles.map((r) => (
                   <option key={r} value={r}>
-                    {r}
+                    {r === KRAFTSHALA_ROLE ? '🎓 Kraftshala Student (4-Wk Project)' : r}
                   </option>
                 ))}
               </select>
@@ -217,6 +276,85 @@ export default function EmployeeForm({
           </div>
         )}
 
+        {isKraftshalaSelected && (
+          <div className="p-3.5 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 text-xs text-teal-900 dark:text-teal-200 space-y-1.5">
+            <p className="font-bold flex items-center gap-1.5">
+              <span>🎓</span> Kraftshala Partner Student Preset (~4 Weeks)
+            </p>
+            <p>
+              • <strong>Excluded from HR Hiring Counts:</strong> Will NOT count toward HR&apos;s
+              30/mo hiring aim or Daily/Weekly/Monthly/Yearly hiring analytics.
+            </p>
+            <p>
+              • <strong>Compensation:</strong> ₹0 Base Salary + <strong>10% incentive</strong> on
+              closed Net Annual Revenue. Login remains open until manually offboarded.
+            </p>
+          </div>
+        )}
+
+        {isKraftshalaSelected && (
+          <div className="space-y-4 pt-4 border-t border-teal-100 dark:border-teal-900/40">
+            <h3 className="text-sm font-semibold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
+              Kraftshala Cohort Details (~4 Weeks)
+            </h3>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Cohort / Batch Name
+              </label>
+              <input
+                type="text"
+                name="cohortName"
+                value={formData.cohortName}
+                onChange={handleChange}
+                required={isKraftshalaSelected}
+                placeholder="e.g. Kraftshala Batch Dec 2026"
+                className="mt-1 block w-full rounded-md border border-teal-300 dark:border-teal-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none transition-colors"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Project Start Date
+                </label>
+                <input
+                  type="date"
+                  name="projectStartDate"
+                  value={formData.projectStartDate}
+                  onChange={handleChange}
+                  required={isKraftshalaSelected}
+                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none transition-colors"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Target End Date (+4 Weeks)
+                </label>
+                <input
+                  type="date"
+                  name="projectEndDate"
+                  value={formData.projectEndDate}
+                  onChange={handleChange}
+                  required={isKraftshalaSelected}
+                  className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none transition-colors"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Kraftshala Mentor / Coordinator Contact (Optional)
+              </label>
+              <input
+                type="text"
+                name="mentorContact"
+                value={formData.mentorContact}
+                onChange={handleChange}
+                placeholder="mentor@kraftshala.com or phone"
+                className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none transition-colors"
+              />
+            </div>
+          </div>
+        )}
+
         <div className="space-y-4 pt-4 border-t border-gray-100 dark:border-gray-800">
           <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
             Compensation &amp; Assignment
@@ -224,17 +362,26 @@ export default function EmployeeForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                {isCloserSelected ? 'Post-Probation Salary (₹)' : 'Base Salary (₹)'}
+                {isKraftshalaSelected
+                  ? 'Base Salary (₹ — Partner Project)'
+                  : isCloserSelected
+                  ? 'Post-Probation Salary (₹)'
+                  : 'Base Salary (₹)'}
               </label>
               <input
                 type="number"
                 name="baseSalary"
                 value={formData.baseSalary}
                 onChange={handleChange}
+                readOnly={isKraftshalaSelected}
                 required
                 min="0"
                 step="100"
-                className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-colors tabular-nums"
+                className={`mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-colors tabular-nums ${
+                  isKraftshalaSelected
+                    ? 'bg-gray-100 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400'
+                    : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
+                }`}
               />
             </div>
             <div>
@@ -246,15 +393,22 @@ export default function EmployeeForm({
                 name="probationSalary"
                 value={formData.probationSalary as string}
                 onChange={handleChange}
+                readOnly={isKraftshalaSelected}
                 required
                 min="0"
                 step="100"
-                className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-colors tabular-nums"
+                className={`mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-colors tabular-nums ${
+                  isKraftshalaSelected
+                    ? 'bg-gray-100 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400'
+                    : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
+                }`}
               />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                {isCloserSelected ? 'Closed Sales Incentive (%)' : 'Commission (₹)'}
+                {isCloserSelected || isKraftshalaSelected
+                  ? 'Closed Sales Incentive (%)'
+                  : 'Commission (₹)'}
               </label>
               <input
                 type="number"
@@ -263,7 +417,7 @@ export default function EmployeeForm({
                 onChange={handleChange}
                 required
                 min="0"
-                step={isCloserSelected ? '1' : '10'}
+                step={isCloserSelected || isKraftshalaSelected ? '1' : '10'}
                 className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-colors tabular-nums"
               />
             </div>
@@ -271,7 +425,11 @@ export default function EmployeeForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                {isCloserSelected ? 'Daily Lead Quota' : 'Target Quota (Sales)'}
+                {isCloserSelected
+                  ? 'Daily Lead Quota'
+                  : isKraftshalaSelected
+                  ? 'Project Sales Target'
+                  : 'Target Quota (Sales)'}
               </label>
               <input
                 type="number"
@@ -292,9 +450,14 @@ export default function EmployeeForm({
                 name="probationDuration"
                 value={formData.probationDuration}
                 onChange={handleChange}
+                readOnly={isKraftshalaSelected}
                 required
                 min="0"
-                className="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-colors tabular-nums"
+                className={`mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-700 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-colors tabular-nums ${
+                  isKraftshalaSelected
+                    ? 'bg-gray-100 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400'
+                    : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100'
+                }`}
               />
             </div>
           </div>
@@ -323,9 +486,17 @@ export default function EmployeeForm({
         <button
           type="submit"
           disabled={loading}
-          className="w-full mt-6 bg-indigo-600 text-white py-2.5 px-4 rounded-lg font-medium hover:bg-indigo-700 transition-colors focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 dark:focus:ring-offset-gray-900 disabled:opacity-50"
+          className={`w-full mt-6 text-white py-2.5 px-4 rounded-lg font-medium transition-colors focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-gray-900 disabled:opacity-50 ${
+            isKraftshalaSelected
+              ? 'bg-teal-600 hover:bg-teal-700 focus:ring-teal-500'
+              : 'bg-indigo-600 hover:bg-indigo-700 focus:ring-indigo-500'
+          }`}
         >
-          {loading ? 'Onboarding...' : 'Onboard Employee'}
+          {loading
+            ? 'Onboarding...'
+            : isKraftshalaSelected
+            ? 'Add Kraftshala Student'
+            : 'Onboard Employee'}
         </button>
       </form>
     </section>
